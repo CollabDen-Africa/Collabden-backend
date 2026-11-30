@@ -8,6 +8,7 @@ const {
   AdminRole
 } = require("@prisma/client");
 const prisma = require("../../../config/prismaClient");
+const { buildSearchQueries } = require("../../../helpers/dashboardSearch");
 
 const getUserActiveProjects = async (userId) => {
   return await prisma.project.findMany({
@@ -57,6 +58,37 @@ const getUserActiveProjects = async (userId) => {
     },
     orderBy: { updatedAt: "desc" },
   });
+};
+
+// Prisma delegate for each search group
+const searchDelegates = {
+  projects: prisma.project,
+  collaborators: prisma.userProfile,
+  agreements: prisma.legalAgreement,
+  tasks: prisma.projectTask,
+  files: prisma.projectFile,
+};
+
+/**
+ * Dashboard search bar: grouped results across the user's projects, the people
+ * they work with, and the agreements, tasks and files in their projects.
+ * Fetches one extra row per group to report whether more results exist.
+ */
+const searchDashboard = async (userId, { q, limit, types }) => {
+  const queries = buildSearchQueries(userId, q, limit + 1);
+
+  const rows = await Promise.all(types.map((type) => searchDelegates[type].findMany(queries[type])));
+
+  const results = {};
+  types.forEach((type, index) => {
+    const items = rows[index];
+    results[type] = {
+      items: items.slice(0, limit),
+      hasMore: items.length > limit,
+    };
+  });
+
+  return { query: q, results };
 };
 
 const getUserNotifications = async (userId) => {
@@ -242,6 +274,7 @@ module.exports = {
   getAdminDashboardData,
   getUserActiveProjects,
   getUserNotifications,
+  searchDashboard,
   getAdminUserStats,
   getAdminProjectStats,
   getAdminPendingStats,

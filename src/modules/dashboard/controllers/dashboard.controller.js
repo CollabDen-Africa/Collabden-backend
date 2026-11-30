@@ -3,12 +3,14 @@ const {
   getAdminDashboardData: getAdminData,
   getUserActiveProjects: getActiveProjects,
   getUserNotifications: getNotifications,
+  searchDashboard,
   getAdminUserStats: getUserStats,
   getAdminProjectStats: getProjectStats,
   getAdminPendingStats: getPendingStats,
   getRecentActivities: getActivities,
   getPendingActions: getActions
 } = require("../services/dashboard.service");
+const { dashboardSearchQuerySchema } = require("../../../schemas/dashboard.schema");
 
 // Legacy monolithic user dashboard
 const getDashboardData = async (req, res) => {
@@ -48,6 +50,29 @@ const getUserNotifications = async (req, res) => {
     }
 
     const data = await getNotifications(userId);
+    res.status(200).json(data);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// Dashboard search bar
+const searchDashboardHandler = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    if (!userId) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+
+    const result = dashboardSearchQuerySchema.safeParse(req.query);
+    if (!result.success) {
+      return res.status(400).json({
+        message: "Validation failed",
+        errors: result.error.issues.map((issue) => issue.message),
+      });
+    }
+
+    const data = await searchDashboard(userId, result.data);
     res.status(200).json(data);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -115,6 +140,7 @@ module.exports = {
   getDashboardData,
   getUserActiveProjects,
   getUserNotifications,
+  searchDashboardHandler,
   getAdminDashboardData,
   getAdminUserStats,
   getAdminProjectStats,
