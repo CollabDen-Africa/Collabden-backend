@@ -77,6 +77,7 @@ const buildSearchQueries = (userId, q, take) => {
       select: {
         id: true,
         displayName: true,
+        displayNameMode: true,
         firstName: true,
         lastName: true,
         avatarUrl: true,

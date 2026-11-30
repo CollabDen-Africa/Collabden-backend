@@ -48,7 +48,8 @@ router.get("/notifications", authMiddleware, getUserNotifications);
  *       the user can open: projects they own or actively collaborate on (and the agreements,
  *       tasks and files in them), plus people they work with on those projects or are
  *       connected to. Agreements the owner has hidden from the user are excluded.
- *       Matching is a case-insensitive substring match.
+ *       Matching is a case-insensitive substring match. Collaborators include displayNameMode
+ *       so the client can show the legal or stage name each person chose.
  *     tags: [Dashboard]
  *     security:
  *       - bearerAuth: []
@@ -91,7 +92,7 @@ router.get("/notifications", authMiddleware, getUserNotifications);
  *                   items: [{ id: "cm1", name: "Demo EP", description: "Five-track EP", genre: "Afrobeats", status: "ACTIVE", coverImageUrl: null, ownerId: "u1", updatedAt: "2026-11-30T10:00:00.000Z" }]
  *                   hasMore: false
  *                 collaborators:
- *                   items: [{ id: "u2", displayName: "Demo Keys", firstName: "Ada", lastName: "Obi", avatarUrl: null, role: "Producer" }]
+ *                   items: [{ id: "u2", displayName: "Demo Keys", displayNameMode: "STAGE", firstName: "Ada", lastName: "Obi", avatarUrl: null, role: "Producer" }]
  *                   hasMore: false
  *                 agreements:
  *                   items: [{ id: "a1", title: "Demo split sheet", status: "SIGNED", projectId: "cm1", project: { id: "cm1", name: "Demo EP" }, updatedAt: "2026-11-29T09:00:00.000Z" }]
