@@ -3,6 +3,7 @@ const {
   getDashboardData,
   getUserActiveProjects,
   getUserNotifications,
+  searchDashboardHandler,
   getAdminDashboardData,
   getAdminUserStats,
   getAdminProjectStats,
@@ -36,6 +37,78 @@ router.get("/projects", authMiddleware, getUserActiveProjects);
  *       - bearerAuth: []
  */
 router.get("/notifications", authMiddleware, getUserNotifications);
+
+/**
+ * @swagger
+ * /api/v1/dashboard/search:
+ *   get:
+ *     summary: Search the user's projects, collaborators, agreements, tasks and files
+ *     description: >
+ *       Backs the dashboard search bar. Results are grouped by type and limited to what
+ *       the user can open: projects they own or actively collaborate on (and the agreements,
+ *       tasks and files in them), plus people they work with on those projects or are
+ *       connected to. Agreements the owner has hidden from the user are excluded.
+ *       Matching is a case-insensitive substring match. Collaborators include displayNameMode
+ *       so the client can show the legal or stage name each person chose.
+ *     tags: [Dashboard]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: q
+ *         required: true
+ *         schema:
+ *           type: string
+ *           minLength: 2
+ *           maxLength: 100
+ *         description: >
+ *           Search text. Matches project name/description, collaborator display/first/last
+ *           name, agreement title, task title/description and file name.
+ *       - in: query
+ *         name: limit
+ *         schema:
+ *           type: integer
+ *           minimum: 1
+ *           maximum: 20
+ *           default: 5
+ *         description: Maximum results per group.
+ *       - in: query
+ *         name: types
+ *         schema:
+ *           type: string
+ *           example: projects,tasks
+ *         description: >
+ *           Comma-separated groups to search (projects, collaborators, agreements, tasks, files).
+ *           Defaults to all of them. Only the requested groups appear in the response.
+ *     responses:
+ *       200:
+ *         description: Grouped search results, most recently updated first (collaborators by name)
+ *         content:
+ *           application/json:
+ *             example:
+ *               query: "demo"
+ *               results:
+ *                 projects:
+ *                   items: [{ id: "cm1", name: "Demo EP", description: "Five-track EP", genre: "Afrobeats", status: "ACTIVE", coverImageUrl: null, ownerId: "u1", updatedAt: "2026-11-30T10:00:00.000Z" }]
+ *                   hasMore: false
+ *                 collaborators:
+ *                   items: [{ id: "u2", displayName: "Demo Keys", displayNameMode: "STAGE", firstName: "Ada", lastName: "Obi", avatarUrl: null, role: "Producer" }]
+ *                   hasMore: false
+ *                 agreements:
+ *                   items: [{ id: "a1", title: "Demo split sheet", status: "SIGNED", projectId: "cm1", project: { id: "cm1", name: "Demo EP" }, updatedAt: "2026-11-29T09:00:00.000Z" }]
+ *                   hasMore: false
+ *                 tasks:
+ *                   items: [{ id: "t1", title: "Record demo vocals", status: "TODO", priority: "HIGH", dueDate: null, projectId: "cm1", project: { id: "cm1", name: "Demo EP" }, updatedAt: "2026-11-28T09:00:00.000Z" }]
+ *                   hasMore: true
+ *                 files:
+ *                   items: [{ id: "f1", name: "demo-v2.wav", type: "audio/wav", size: 4200000, projectId: "cm1", project: { id: "cm1", name: "Demo EP" }, updatedAt: "2026-11-27T09:00:00.000Z" }]
+ *                   hasMore: false
+ *       400:
+ *         description: Missing or invalid q, limit or types
+ *       401:
+ *         description: Unauthorized
+ */
+router.get("/search", authMiddleware, searchDashboardHandler);
 
 /**
  * @swagger
