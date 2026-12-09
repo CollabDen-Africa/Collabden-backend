@@ -27,15 +27,24 @@ const getUserNotifications = async (userId) => {
   return notifications;
 };
 
+const notFound = () => {
+  const error = new Error("Notification not found.");
+  error.status = 404;
+  return error;
+};
+
 /**
- * Mark a single notification as read.
+ * Mark one of the user's notifications as read.
+ * Scoped to the owner, so one user can't touch another user's notifications.
  */
-const markAsRead = async (notificationId) => {
-  const notification = await prisma.notification.update({
-    where: { id: notificationId },
+const markAsRead = async (notificationId, userId) => {
+  const { count } = await prisma.notification.updateMany({
+    where: { id: notificationId, userId },
     data: { isRead: true },
   });
-  return notification;
+  if (count === 0) throw notFound();
+
+  return prisma.notification.findUnique({ where: { id: notificationId } });
 };
 
 /**
@@ -48,9 +57,31 @@ const markAllAsRead = async (userId) => {
   });
 };
 
+/**
+ * Delete one of the user's notifications.
+ */
+const deleteNotification = async (notificationId, userId) => {
+  const { count } = await prisma.notification.deleteMany({
+    where: { id: notificationId, userId },
+  });
+  if (count === 0) throw notFound();
+};
+
+/**
+ * Delete the selected notifications (`ids`) or all of them (`all: true`).
+ * IDs that don't belong to the user are ignored. Returns how many were deleted.
+ */
+const clearNotifications = async (userId, { ids, all }) => {
+  const where = all ? { userId } : { userId, id: { in: ids } };
+  const { count } = await prisma.notification.deleteMany({ where });
+  return count;
+};
+
 module.exports = {
   createNotification,
   getUserNotifications,
   markAsRead,
   markAllAsRead,
+  deleteNotification,
+  clearNotifications,
 };
