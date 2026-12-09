@@ -43,8 +43,12 @@ const {
   updateRoyaltySplits,
   respondToRoyaltySplitHandler,
   saveProjectFileToSpace,
+  clearProjectActivities,
 } = require("../controllers/projects.controller");
 const { authMiddleware } = require("../../../middleware/auth.middleware");
+const { requireProjectAccess } = require("../../../middleware/projectAccess");
+const validateRequest = require("../../../middleware/validateRequest");
+const { clearItemsSchema } = require("../../../schemas/notification.schema");
 const {
   applyToProject,
   getProjectApplications,
@@ -1689,6 +1693,69 @@ router.delete("/:id", deleteProject);
  */
 router.patch("/:id/complete", completeProject);
 router.post("/:id/complete", completeProject);
+
+/**
+ * @swagger
+ * /api/v1/projects/{projectId}/activities/clear:
+ *   post:
+ *     summary: Clear selected activity entries, or all of them, from your project feed
+ *     description: |
+ *       The activity log is shared by everyone on the project, so clearing only hides
+ *       entries for the caller; other members still see them. Send `ids` to clear selected
+ *       entries (up to 100; IDs from other projects or already cleared are ignored), or
+ *       `all: true` to clear everything currently in your feed. New activity still shows up.
+ *       Cleared entries are left out of `activities` in GET /projects/{id} and the dashboard.
+ *       Owner or active collaborator only.
+ *     tags: [Projects]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: projectId
+ *         required: true
+ *         schema:
+ *           type: string
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               ids:
+ *                 type: array
+ *                 items:
+ *                   type: string
+ *               all:
+ *                 type: boolean
+ *                 enum: [true]
+ *     responses:
+ *       200:
+ *         description: Activity cleared
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 message:
+ *                   type: string
+ *                   example: Activity cleared
+ *                 cleared:
+ *                   type: integer
+ *                   example: 4
+ *       400:
+ *         description: Validation failed (neither or both of ids and all, empty or more than 100 ids)
+ *       403:
+ *         description: Not the owner or an active collaborator
+ *       404:
+ *         description: Project not found
+ */
+router.post(
+  "/:projectId/activities/clear",
+  requireProjectAccess,
+  validateRequest(clearItemsSchema),
+  clearProjectActivities
+);
 
 /**
  * @swagger

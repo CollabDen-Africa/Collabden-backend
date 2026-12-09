@@ -16,6 +16,7 @@ const {
 } = require("../../../services/platformSettings.service");
 const { resolveMessageVoiceUrls } = require("../../messaging/services/voiceUpload.service");
 const { resolveMessageAttachmentUrls } = require("./projectMessageAttachments.service");
+const { visibleActivityWhere } = require("./projectActivity.service");
 const {
   COMPLETED_PROJECT_STATUS,
   getEscrowCompletionBlocker,
@@ -565,6 +566,7 @@ const getProjectDetailsService = async (projectId, userId) => {
       },
       agreements: true,
       activities: {
+        where: visibleActivityWhere(userId),
         orderBy: { createdAt: "desc" },
       },
     },

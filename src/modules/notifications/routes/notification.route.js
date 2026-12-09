@@ -1,10 +1,14 @@
 const express = require("express");
 const router = express.Router();
 const { authMiddleware } = require("../../../middleware/auth.middleware");
+const validateRequest = require("../../../middleware/validateRequest");
+const { clearItemsSchema } = require("../../../schemas/notification.schema");
 const {
   getNotifications,
   markNotificationRead,
   markAllNotificationsRead,
+  deleteNotification,
+  clearNotifications,
 } = require("../controllers/notification.controller");
 
 /**
@@ -185,6 +189,8 @@ router.patch("/read-all", authMiddleware, markAllNotificationsRead);
  *                 message:
  *                   type: string
  *                   example: No token, unauthorized
+ *       404:
+ *         description: Notification not found, or it belongs to another user
  *       500:
  *         description: Internal server error
  *         content:
@@ -197,6 +203,78 @@ router.patch("/read-all", authMiddleware, markAllNotificationsRead);
  *                   example: Something went wrong
  */
 router.patch("/:id/read", authMiddleware, markNotificationRead);
+
+/**
+ * @swagger
+ * /api/v1/notifications/clear:
+ *   post:
+ *     summary: Clear selected notifications, or all of them
+ *     description: |
+ *       Permanently deletes the authenticated user's notifications. Send `ids` to clear
+ *       selected notifications (up to 100; IDs that aren't the user's are ignored), or
+ *       `all: true` to clear every notification. Send one or the other, not both.
+ *     tags: [Notifications]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               ids:
+ *                 type: array
+ *                 items:
+ *                   type: string
+ *                 example: ["clx1abc2d0001abcd1234efgh"]
+ *               all:
+ *                 type: boolean
+ *                 enum: [true]
+ *     responses:
+ *       200:
+ *         description: Notifications cleared
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 message:
+ *                   type: string
+ *                   example: Notifications cleared
+ *                 deleted:
+ *                   type: integer
+ *                   example: 3
+ *       400:
+ *         description: Validation failed (neither or both of ids and all, empty or more than 100 ids)
+ *       401:
+ *         description: Unauthorized
+ */
+router.post("/clear", authMiddleware, validateRequest(clearItemsSchema), clearNotifications);
+
+/**
+ * @swagger
+ * /api/v1/notifications/{id}:
+ *   delete:
+ *     summary: Delete a single notification
+ *     tags: [Notifications]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Notification deleted
+ *       404:
+ *         description: Notification not found, or it belongs to another user
+ *       401:
+ *         description: Unauthorized
+ */
+router.delete("/:id", authMiddleware, deleteNotification);
 
 module.exports = router;
 

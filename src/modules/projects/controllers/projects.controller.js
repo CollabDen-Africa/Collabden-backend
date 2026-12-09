@@ -27,6 +27,7 @@ const {
 const {
   uploadProjectVoiceNote: uploadProjectVoiceNoteService,
 } = require("../services/projectVoiceUpload.service");
+const { clearProjectActivities: clearProjectActivitiesService } = require("../services/projectActivity.service");
 const {
   createTask: createTaskService,
   listTasks: listTasksService,
@@ -525,6 +526,15 @@ const completeProject = async (req, res) => {
   }
 };
 
+const clearProjectActivities = async (req, res) => {
+  try {
+    const cleared = await clearProjectActivitiesService(req.params.projectId, req.user.id, req.body);
+    res.status(200).json({ message: "Activity cleared", cleared });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+};
+
 const removeCollaborator = async (req, res) => {
   try {
     const { id: projectId } = req.params;
@@ -675,6 +685,7 @@ const respondToRoyaltySplitHandler = async (req, res) => {
 
 module.exports = {
   createProject,
+  clearProjectActivities,
   uploadProjectFile,
   listProjectFiles,
   getFileVersions,

@@ -149,6 +149,7 @@ model UserProfile {
   loginActivities        LoginActivity[]
   dataExportRequests     DataExportRequest[]
   supportTickets         SupportTicket[]
+  hiddenActivities       ActivityLogHide[]
 
   // Notification Settings
   notificationSetting NotificationSetting?
