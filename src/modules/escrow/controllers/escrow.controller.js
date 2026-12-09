@@ -13,7 +13,7 @@ const configureEscrow = async (req, res) => {
     );
     res.status(201).json(result);
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    res.status(error.status || 400).json({ error: error.message });
   }
 };
 
@@ -52,7 +52,7 @@ const updateEscrowTerms = async (req, res) => {
     );
     res.status(200).json(result);
   } catch (error) {
-    const status = error.message.includes("not found") ? 404 : 400;
+    const status = error.status || (error.message.includes("not found") ? 404 : 400);
     res.status(status).json({ error: error.message });
   }
 };
@@ -108,7 +108,7 @@ const fundEscrow = async (req, res) => {
     );
     res.status(200).json(result);
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    res.status(error.status || 400).json({ error: error.message });
   }
 };
 

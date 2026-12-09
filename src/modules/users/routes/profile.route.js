@@ -386,8 +386,9 @@ router.get("/browse", profileController.browseCollaborators);
  *       Public profile. `receivedEndorsements` lists visible endorsements, newest first, each with
  *       `type` (SKILL or TESTIMONIAL), `skill`, `rating`, `content`, `project` ({ id, name }, or null
  *       for private projects) and `endorser` ({ id, displayName, firstName, lastName, avatarUrl, role }).
- *       `stats` holds { completedProjects, connections, endorsements }; completedProjects counts public
- *       completed projects the user owned or collaborated on.
+ *       `stats` holds { projectsCompleted, completedProjects, connections, endorsements }.
+ *       projectsCompleted (and its older alias completedProjects) counts completed projects, of any
+ *       visibility, that the user owns or is an active collaborator on.
  *     tags: [Profile]
  *     parameters:
  *       - in: path
