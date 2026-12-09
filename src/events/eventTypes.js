@@ -74,6 +74,9 @@ const EVENT_TYPES = {
 
   // Endorsement Events
   ENDORSEMENT_RECEIVED: "ENDORSEMENT_RECEIVED",
+
+  // Project Completion Events
+  PROJECT_COMPLETED: "PROJECT_COMPLETED",
 };
 
 module.exports = EVENT_TYPES;

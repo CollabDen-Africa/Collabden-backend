@@ -1,6 +1,7 @@
 const prisma = require("../../../config/prismaClient");
 const { publishEvent } = require("../../../events/publisher");
 const EVENT_TYPES = require("../../../events/eventTypes");
+const { assertProjectNotCompleted } = require("../../../helpers/projectCompletion");
 
 const TASK_STATUSES = ["TODO", "IN_PROGRESS", "IN_REVIEW", "DONE"];
 const TASK_PRIORITIES = ["LOW", "MEDIUM", "HIGH"];
@@ -49,6 +50,7 @@ const assertProjectAccess = async (projectId, userId) => {
       id: true,
       name: true,
       ownerId: true,
+      status: true,
       collaborators: {
         where: { isActive: true },
         select: { userId: true },
@@ -132,6 +134,7 @@ const validatePriority = (priority) => {
 
 const createTask = async (projectId, userId, input = {}) => {
   const project = await assertProjectAccess(projectId, userId);
+  assertProjectNotCompleted(project, "New tasks can't be added.");
 
   const title = validateTitle(input.title);
   const description = validateDescription(input.description);
