@@ -282,6 +282,7 @@ const reviewApplicationService = async (applicationId, ownerId, status, targetPr
           id: true,
           name: true,
           ownerId: true,
+          status: true,
         },
       },
     },
@@ -314,6 +315,11 @@ const reviewApplicationService = async (applicationId, ownerId, status, targetPr
 
   if (application.status !== "APPLIED") {
     throw new Error(`Application has already been ${application.status.toLowerCase()}.`);
+  }
+
+  // Rejecting still works so pending applications can be cleared out.
+  if (normalizedStatus === "ACCEPTED") {
+    assertProjectNotCompleted(application.project, "Applications can't be accepted.");
   }
 
   const updatedApplication = await prisma.projectApplication.update({
