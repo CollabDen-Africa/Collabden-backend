@@ -346,6 +346,8 @@ router.patch(
  *               $ref: '#/components/schemas/Escrow'
  *       400:
  *         description: Validation error or business rule violation
+ *       409:
+ *         description: Project is completed; escrow milestones can't be added
  *       401:
  *         description: Unauthorized
  */
@@ -455,6 +457,8 @@ router.get("/:projectId/escrow", requireProjectAccess, getProjectEscrow);
  *               $ref: '#/components/schemas/Escrow'
  *       400:
  *         description: Validation error, not the owner, or escrow already funded
+ *       409:
+ *         description: Project is completed; escrow milestones can't be changed
  *       404:
  *         description: No escrow found
  *       401:
@@ -670,6 +674,8 @@ router.patch(
  *               $ref: '#/components/schemas/Escrow'
  *       400:
  *         description: Insufficient balance or pending approvals
+ *       409:
+ *         description: Project is completed; its escrow can't be funded
  *       401:
  *         description: Unauthorized
  */

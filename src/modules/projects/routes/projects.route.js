@@ -755,6 +755,8 @@ router.post(
  *     responses:
  *       201:
  *         description: Task created successfully
+ *       409:
+ *         description: Project is completed; new tasks can't be added
  *   get:
  *     summary: List project tasks (filterable; optionally grouped by status for a Kanban board)
  *     tags: [Projects]
@@ -1203,6 +1205,8 @@ router.get("/applications/:applicationId", getApplicationDetails);
  *     responses:
  *       200:
  *         description: Application reviewed successfully
+ *       409:
+ *         description: Project is completed; the application can't be accepted (rejecting still works)
  */
 router.post("/applications/:applicationId/review", reviewApplication);
 
@@ -1282,6 +1286,8 @@ router.get("/applications/:applicationId/messages", getApplicationMessages);
  *         description: Application submitted successfully
  *       400:
  *         description: Bad request (e.g., owner applying, already applied, project not open)
+ *       409:
+ *         description: Project is completed and no longer accepting applications
  */
 router.post("/:id/apply", applyToProject);
 
@@ -1374,6 +1380,8 @@ router.get("/:id/applications", getProjectApplications);
  *         description: Access denied (only project owner)
  *       404:
  *         description: Application or project not found
+ *       409:
+ *         description: Project is completed; the application can't be accepted (rejecting still works)
  */
 router.patch("/:projectId/applications/:applicationId/status", reviewApplication);
 router.patch("/:id/applications/:applicationId/status", reviewApplication);
@@ -1458,6 +1466,8 @@ router.get("/:id", getProjectDetails);
  *     responses:
  *       200:
  *         description: Collaborator invited successfully
+ *       409:
+ *         description: Project is completed; new collaborators can't be invited
  *       404:
  *         description: Project or User not found
  */
@@ -1498,6 +1508,8 @@ router.post("/:id/invite", inviteCollaborator);
  *         description: Missing or invalid user bearer token
  *       404:
  *         description: Invitation or project not found
+ *       409:
+ *         description: Project is completed; the invite can't be accepted (declining still works)
  */
 router.post("/:id/invitations/respond", respondToInvite);
 
@@ -1571,6 +1583,8 @@ router.post("/:id/invitations/respond", respondToInvite);
  *         description: Only the owner can update project settings
  *       404:
  *         description: Project not found
+ *       409:
+ *         description: Project is completed and can't be reopened to collaborators (openToCollaborators set to true)
  */
 router.put("/:id", coverImageUpload.single("coverImage"), updateProject);
 
