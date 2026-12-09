@@ -16,6 +16,11 @@ const {
 } = require("../../../services/platformSettings.service");
 const { resolveMessageVoiceUrls } = require("../../messaging/services/voiceUpload.service");
 const { resolveMessageAttachmentUrls } = require("./projectMessageAttachments.service");
+const {
+  COMPLETED_PROJECT_STATUS,
+  getEscrowCompletionBlocker,
+  assertProjectNotCompleted,
+} = require("../../../helpers/projectCompletion");
 
 const checkConnection = async (userId, targetId) => {
   const connection = await prisma.userConnection.findFirst({
@@ -642,6 +647,8 @@ const inviteCollaboratorService = async (
     throw new Error("Only the project owner can invite collaborators.");
   }
 
+  assertProjectNotCompleted(project, "New collaborators can't be invited.");
+
   // 3. User Validation
   if (project.ownerId === collaboratorId) {
     throw new Error("This user is already the owner of the project.");
@@ -825,7 +832,7 @@ const getMyInvitesService = async (userId) => {
 const updateProjectService = async (projectId, userId, updateData) => {
   const project = await prisma.project.findUnique({
     where: { id: projectId },
-    select: { ownerId: true, isDeleted: true, metadata: true },
+    select: { ownerId: true, isDeleted: true, metadata: true, status: true },
   });
 
   if (!project || project.isDeleted) {
@@ -834,6 +841,10 @@ const updateProjectService = async (projectId, userId, updateData) => {
 
   if (project.ownerId !== userId) {
     throw new Error("Only the project owner can update project settings.");
+  }
+
+  if (updateData.openToCollaborators === true) {
+    assertProjectNotCompleted(project, "It can't be reopened to collaborators.");
   }
 
   // If being opened to collaborators for the first time (or re-opened), enforce rules
@@ -960,62 +971,91 @@ const updateProjectService = async (projectId, userId, updateData) => {
 
 /**
  * Mark a project as completed. Owner only.
- * Completion unlocks testimonials and the public portfolio for its collaborators.
+ * Completion unlocks testimonials and the public portfolio for its collaborators,
+ * and closes the project to new tasks, escrow milestones, applications and invites.
+ * A funded escrow must have every milestone paid out and none disputed.
  */
 const completeProjectService = async (projectId, userId) => {
-  const project = await prisma.project.findUnique({
-    where: { id: projectId },
-    select: {
-      ownerId: true,
-      name: true,
-      status: true,
-      isDeleted: true,
-      escrow: { select: { status: true } },
-    },
+  const { updated, project, recipientIds } = await prisma.$transaction(async (tx) => {
+    const project = await tx.project.findUnique({
+      where: { id: projectId },
+      select: {
+        ownerId: true,
+        name: true,
+        status: true,
+        isDeleted: true,
+        collaborators: { where: { isActive: true }, select: { userId: true } },
+        escrow: { select: { status: true, milestones: { select: { status: true } } } },
+      },
+    });
+
+    if (!project || project.isDeleted) {
+      const error = new Error("Project not found.");
+      error.status = 404;
+      throw error;
+    }
+
+    if (project.ownerId !== userId) {
+      const error = new Error("Only the project owner can mark this project as completed.");
+      error.status = 403;
+      throw error;
+    }
+
+    if (project.status === COMPLETED_PROJECT_STATUS) {
+      const error = new Error("Project is already completed.");
+      error.status = 409;
+      throw error;
+    }
+
+    const escrowBlocker = getEscrowCompletionBlocker(project.escrow);
+    if (escrowBlocker) {
+      const error = new Error(escrowBlocker);
+      error.status = 409;
+      throw error;
+    }
+
+    // Guard on status so two simultaneous requests can't both complete it.
+    const { count } = await tx.project.updateMany({
+      where: { id: projectId, status: { not: COMPLETED_PROJECT_STATUS } },
+      data: {
+        status: COMPLETED_PROJECT_STATUS,
+        completedAt: new Date(),
+        openToCollaborators: false,
+      },
+    });
+
+    if (count === 0) {
+      const error = new Error("Project is already completed.");
+      error.status = 409;
+      throw error;
+    }
+
+    await tx.activityLog.create({
+      data: {
+        projectId,
+        action: "PROJECT_COMPLETED",
+        details: `Project "${project.name}" was marked as completed by the owner.`,
+      },
+    });
+
+    const updated = await tx.project.findUnique({
+      where: { id: projectId },
+      select: { id: true, name: true, status: true, completedAt: true },
+    });
+
+    const recipientIds = [...new Set(project.collaborators.map((c) => c.userId))].filter((id) => id !== userId);
+
+    return { updated, project, recipientIds };
   });
 
-  if (!project || project.isDeleted) {
-    const error = new Error("Project not found.");
-    error.status = 404;
-    throw error;
-  }
-
-  if (project.ownerId !== userId) {
-    const error = new Error("Only the project owner can mark this project as completed.");
-    error.status = 403;
-    throw error;
-  }
-
-  if (project.status === "COMPLETED") {
-    const error = new Error("Project is already completed.");
-    error.status = 400;
-    throw error;
-  }
-
-  // Funded escrow still holds collaborators' money; finish or release it first.
-  if (project.escrow && ["FUNDED", "LOCKED"].includes(project.escrow.status)) {
-    const error = new Error("This project has a funded escrow in progress. Release all milestones before marking the project as completed.");
-    error.status = 409;
-    throw error;
-  }
-
-  const updated = await prisma.project.update({
-    where: { id: projectId },
-    data: {
-      status: "COMPLETED",
-      completedAt: new Date(),
-      openToCollaborators: false,
-    },
-    select: { id: true, name: true, status: true, completedAt: true },
-  });
-
-  await prisma.activityLog.create({
-    data: {
+  if (recipientIds.length) {
+    await publishEvent(EVENT_TYPES.PROJECT_COMPLETED, {
       projectId,
-      action: "PROJECT_COMPLETED",
-      details: `Project "${project.name}" was marked as completed by the owner.`,
-    },
-  });
+      projectName: project.name,
+      ownerId: userId,
+      recipientIds,
+    });
+  }
 
   return updated;
 };

@@ -8,6 +8,7 @@ const {
   buildEscrowTerms,
   planCollaboratorRemoval,
 } = require("../../../helpers/escrowTerms");
+const { assertProjectNotCompleted } = require("../../../helpers/projectCompletion");
 
 // Owners may nudge a collaborator about a pending approval at most once per window.
 const ESCROW_REMINDER_COOLDOWN_HOURS = 24;
@@ -111,6 +112,7 @@ const getOwnerEscrowForReview = async (projectId, ownerId, include = {}) => {
     select: {
       ownerId: true,
       name: true,
+      status: true,
       isDeleted: true,
       collaborators: { where: { isActive: true }, select: { id: true, userId: true, role: true } },
     },
@@ -169,6 +171,8 @@ const configureEscrow = async (projectId, ownerId, data) => {
   if (project.ownerId !== ownerId) {
     throw new Error("Only the project owner can configure escrow payments.");
   }
+
+  assertProjectNotCompleted(project, "Escrow milestones can't be added.");
 
   // 2. Prevent duplicate escrow
   if (project.escrow) {
@@ -400,7 +404,7 @@ const approveEscrowProposal = async (projectId, userId, data) => {
 const fundEscrow = async (projectId, ownerId) => {
   const project = await prisma.project.findUnique({
     where: { id: projectId },
-    select: { ownerId: true, name: true, isDeleted: true },
+    select: { ownerId: true, name: true, isDeleted: true, status: true },
   });
 
   if (!project || project.isDeleted) {
@@ -410,6 +414,8 @@ const fundEscrow = async (projectId, ownerId) => {
   if (project.ownerId !== ownerId) {
     throw new Error("Only the project owner can fund the escrow.");
   }
+
+  assertProjectNotCompleted(project, "Its escrow can't be funded.");
 
   const escrow = await prisma.escrow.findUnique({
     where: { projectId },
@@ -544,6 +550,8 @@ const updateEscrowTerms = async (projectId, ownerId, data) => {
   const { totalAmount, agreementId, reviewPeriodDays, milestones } = data;
 
   const { project, escrow } = await getOwnerEscrowForReview(projectId, ownerId, { allocations: true });
+
+  assertProjectNotCompleted(project, "Escrow milestones can't be changed.");
 
   if (agreementId && agreementId !== escrow.agreementId) {
     await assertSignedProjectAgreement(agreementId, projectId);

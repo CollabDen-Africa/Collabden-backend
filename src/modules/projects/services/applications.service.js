@@ -1,6 +1,7 @@
 const prisma = require("../../../config/prismaClient");
 const { publisherClient } = require("../../../config/redis");
 const EVENT_TYPES = require("../../../events/eventTypes");
+const { assertProjectNotCompleted } = require("../../../helpers/projectCompletion");
 
 /**
  * Submit an application to a project
@@ -13,6 +14,8 @@ const applyToProjectService = async (projectId, applicantId, message) => {
   if (!project || project.isDeleted) {
     throw new Error("Project not found.");
   }
+
+  assertProjectNotCompleted(project, "It is no longer accepting applications.");
 
   if (!project.openToCollaborators) {
     throw new Error("This project is not currently accepting applications.");

@@ -212,16 +212,20 @@ const getSharedProjects = async (callerId, userId) => {
 };
 
 /**
- * Counts for the public profile stats row.
+ * Counts for the public profile stats row. Completed projects count every
+ * visibility (only the number is shown) where the user is the owner or an
+ * active collaborator.
  */
 const getProfileStats = async (userId) => {
   const [completedProjects, connections, endorsements] = await Promise.all([
     prisma.project.count({
       where: {
         status: "COMPLETED",
-        visibility: "PUBLIC",
         isDeleted: false,
-        collaborators: { some: { userId, isActive: true } },
+        OR: [
+          { ownerId: userId },
+          { collaborators: { some: { userId, isActive: true } } },
+        ],
       },
     }),
     prisma.userConnection.count({
@@ -235,7 +239,8 @@ const getProfileStats = async (userId) => {
     }),
   ]);
 
-  return { completedProjects, connections, endorsements };
+  // projectsCompleted is the name the frontend reads; completedProjects is kept for existing clients.
+  return { completedProjects, projectsCompleted: completedProjects, connections, endorsements };
 };
 
 module.exports = {

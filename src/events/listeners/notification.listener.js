@@ -87,6 +87,7 @@ const registerNotificationListeners = (subscriberClient) => {
     EVENT_TYPES.ROYALTY_TERMS_UPDATED,
     EVENT_TYPES.ROYALTY_TERMS_RESPONDED,
     EVENT_TYPES.ENDORSEMENT_RECEIVED,
+    EVENT_TYPES.PROJECT_COMPLETED,
     (err) => {
       if (err) {
         console.error("[Subscriber] Failed to subscribe:", err.message);
@@ -205,6 +206,10 @@ const registerNotificationListeners = (subscriberClient) => {
 
         case EVENT_TYPES.ENDORSEMENT_RECEIVED:
           await handleEndorsementReceived(payload);
+          break;
+
+        case EVENT_TYPES.PROJECT_COMPLETED:
+          await handleProjectCompleted(payload);
           break;
 
         default:
@@ -1039,6 +1044,24 @@ const handleEndorsementReceived = async ({ type, skill, endorserId, recipientId,
       : `${endorserName} left you a testimonial for "${projectName || 'a project'}".`,
     type: "ENDORSEMENT_RECEIVED",
     link: `/profile/${recipientId}`,
+  });
+};
+
+/**
+ * Handle PROJECT_COMPLETED event —
+ * tell every active collaborator the owner has marked the project as completed.
+ */
+const handleProjectCompleted = async ({ projectId, projectName, ownerId, recipientIds }) => {
+  console.log(`[Listener] Processing PROJECT_COMPLETED for project ${projectId}`);
+
+  const ownerName = getUserName(await getUserForNotification(ownerId));
+
+  await notifyUsers({
+    recipientIds,
+    title: "Project Completed",
+    message: `${ownerName} marked "${projectName || 'your project'}" as completed.`,
+    type: "PROJECT_COMPLETED",
+    link: `/projects/${projectId}`,
   });
 };
 

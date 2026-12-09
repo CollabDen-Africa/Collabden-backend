@@ -1639,12 +1639,16 @@ router.delete("/:id", deleteProject);
 /**
  * @swagger
  * /api/v1/projects/{id}/complete:
- *   post:
+ *   patch:
  *     summary: Mark a project as completed
  *     description: >
- *       Owner only. Sets status to COMPLETED, records completedAt and closes the project to new
- *       collaborators. Completion unlocks testimonials and the public portfolio. Refused while a
- *       funded escrow is still in progress.
+ *       Owner only. Sets status to COMPLETED, records completedAt, closes the project to new
+ *       collaborators and notifies every active collaborator. Once completed, the project
+ *       refuses new tasks, escrow setup, escrow term changes, escrow funding, applications,
+ *       invitations and reopening to collaborators (409); files stay readable.
+ *       If the project has a funded escrow, every milestone must be PAYMENT_RELEASED and none
+ *       DISPUTED. An unfunded escrow proposal (PENDING_FUNDING) does not block completion.
+ *       Completion unlocks testimonials and the public portfolio. `POST` is accepted as an alias.
  *     tags: [Projects]
  *     security:
  *       - bearerAuth: []
@@ -1657,15 +1661,19 @@ router.delete("/:id", deleteProject);
  *     responses:
  *       200:
  *         description: Project marked as completed
- *       400:
- *         description: Project is already completed
+ *         content:
+ *           application/json:
+ *             example:
+ *               message: Project marked as completed.
+ *               project: { id: "cm1", name: "Demo EP", status: "COMPLETED", completedAt: "2026-12-09T10:00:00.000Z" }
  *       403:
  *         description: Only the project owner can complete the project
  *       404:
  *         description: Project not found
  *       409:
- *         description: A funded escrow is still in progress
+ *         description: Project is already completed, or a funded escrow has unpaid or disputed milestones
  */
+router.patch("/:id/complete", completeProject);
 router.post("/:id/complete", completeProject);
 
 /**
