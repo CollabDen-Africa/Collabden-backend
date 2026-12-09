@@ -5,6 +5,7 @@ const { sendToUser } = require("../../config/websocket");
 const prisma = require("../../config/prismaClient");
 const { sendEmail } = require("../../utils/sendEmail");
 const { getNotificationEmailTemplate } = require("../../utils/emailTemplates");
+const { describeDueIn, formatDeadlineDate } = require("../../helpers/projectDeadline");
 
 const getUserForNotification = (userId) => prisma.userProfile.findUnique({
   where: { id: userId },
@@ -88,6 +89,8 @@ const registerNotificationListeners = (subscriberClient) => {
     EVENT_TYPES.ROYALTY_TERMS_RESPONDED,
     EVENT_TYPES.ENDORSEMENT_RECEIVED,
     EVENT_TYPES.PROJECT_COMPLETED,
+    EVENT_TYPES.PROJECT_DEADLINE_APPROACHING,
+    EVENT_TYPES.PROJECT_DEADLINE_PASSED,
     (err) => {
       if (err) {
         console.error("[Subscriber] Failed to subscribe:", err.message);
@@ -210,6 +213,14 @@ const registerNotificationListeners = (subscriberClient) => {
 
         case EVENT_TYPES.PROJECT_COMPLETED:
           await handleProjectCompleted(payload);
+          break;
+
+        case EVENT_TYPES.PROJECT_DEADLINE_APPROACHING:
+          await handleProjectDeadlineApproaching(payload);
+          break;
+
+        case EVENT_TYPES.PROJECT_DEADLINE_PASSED:
+          await handleProjectDeadlinePassed(payload);
           break;
 
         default:
@@ -1062,6 +1073,51 @@ const handleProjectCompleted = async ({ projectId, projectName, ownerId, recipie
     message: `${ownerName} marked "${projectName || 'your project'}" as completed.`,
     type: "PROJECT_COMPLETED",
     link: `/projects/${projectId}`,
+  });
+};
+
+/**
+ * Handle PROJECT_DEADLINE_APPROACHING event —
+ * remind the owner and active collaborators that the deadline is close.
+ */
+const handleProjectDeadlineApproaching = async ({ projectId, projectName, ownerId, collaboratorIds = [], endDate, daysLeft }) => {
+  console.log(`[Listener] Processing PROJECT_DEADLINE_APPROACHING for project ${projectId}`);
+
+  await notifyUsers({
+    recipientIds: [ownerId, ...collaboratorIds],
+    title: "Deadline Approaching",
+    message: `"${projectName || 'Your project'}" is due ${describeDueIn(daysLeft)} (${formatDeadlineDate(endDate)}).`,
+    type: "PROJECT_DEADLINE_APPROACHING",
+    link: `/projects/${projectId}`,
+  });
+};
+
+/**
+ * Handle PROJECT_DEADLINE_PASSED event —
+ * prompt the owner to extend the deadline or complete the project, and let
+ * active collaborators know the deadline has passed.
+ */
+const handleProjectDeadlinePassed = async ({ projectId, projectName, ownerId, collaboratorIds = [], endDate }) => {
+  console.log(`[Listener] Processing PROJECT_DEADLINE_PASSED for project ${projectId}`);
+
+  const name = projectName || "Your project";
+  const date = formatDeadlineDate(endDate);
+  const link = `/projects/${projectId}`;
+
+  await notifyUsers({
+    recipientIds: [ownerId],
+    title: "Deadline Passed",
+    message: `"${name}" passed its deadline on ${date}. Extend the deadline or mark the project as completed.`,
+    type: "PROJECT_DEADLINE_PASSED",
+    link,
+  });
+
+  await notifyUsers({
+    recipientIds: collaboratorIds.filter((id) => id !== ownerId),
+    title: "Deadline Passed",
+    message: `"${name}" passed its deadline on ${date}.`,
+    type: "PROJECT_DEADLINE_PASSED",
+    link,
   });
 };
 

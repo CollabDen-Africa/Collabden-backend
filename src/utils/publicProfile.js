@@ -103,6 +103,7 @@ const buildPortfolioProjectSelect = (userId) => ({
 });
 
 module.exports = {
+  publicUserSelect,
   publicProfileSelect,
   publicProjectWhere,
   buildPortfolioProjectSelect,

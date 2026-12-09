@@ -63,6 +63,15 @@ Production
    npm start
    Server runs on http://localhost:5050 by default.
 
+# Background Jobs
+These start with the server (src/jobs/) and need no extra setup:
+
+| Job | Schedule | What it does |
+| --- | --- | --- |
+| Escrow auto-release (`escrowAutoRelease.js`) | Hourly, first run 30s after start | Releases milestone payments whose review deadline passed without the owner acting. |
+| Project deadlines (`projectDeadlines.js`) | Hourly, first run 45s after start | Notifies the owner and active collaborators when an active project's deadline is 3 days away or less, and again once it has passed (the owner is asked to extend it or complete the project). Each reminder is sent once per deadline; changing the deadline resets them. Deadlines are calendar days in Nigerian time (WAT). |
+| Data export (`exportQueue.js`) | On request | BullMQ worker that builds account data exports. Needs Redis. |
+
 # Authentication Routes
 
 Interactive API documentation is available at `GET /api-docs` while the server is running.

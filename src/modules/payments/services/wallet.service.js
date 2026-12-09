@@ -2,6 +2,7 @@ const prisma = require("../../../config/prismaClient");
 const { publishEvent } = require("../../../events/publisher");
 const EVENT_TYPES = require("../../../events/eventTypes");
 const flutterwaveService = require("./flutterwave.service");
+const { buildTransactionHistoryWhere } = require("../../../helpers/walletReports");
 
 /**
  * Get or create a wallet for a user.
@@ -49,19 +50,20 @@ const getWalletBalance = async (userId) => {
  * Supports filtering by type and status.
  *
  * @param {string} userId - The user's ID
- * @param {object} filters - Query filters
- * @param {string} [filters.type] - Transaction type filter
- * @param {string} [filters.status] - Transaction status filter
+ * @param {object} filters - Query filters (validated by transactionHistoryQuerySchema)
+ * @param {string[]} [filters.types] - Transaction types to include
+ * @param {string[]} [filters.statuses] - Transaction statuses to include
+ * @param {string} [filters.q] - Search in description or reference, or an exact amount
+ * @param {string} [filters.from] - Start date (YYYY-MM-DD in WAT, or ISO date-time)
+ * @param {string} [filters.to] - End date, inclusive (YYYY-MM-DD in WAT, or ISO date-time)
  * @param {number} [filters.page=1] - Page number
  * @param {number} [filters.limit=20] - Items per page
  * @returns {object} { transactions, pagination }
  */
 const getTransactionHistory = async (userId, filters = {}) => {
-  const { type, status, page = 1, limit = 20 } = filters;
+  const { page = 1, limit = 20 } = filters;
 
-  const where = { userId };
-  if (type) where.type = type;
-  if (status) where.status = status;
+  const where = buildTransactionHistoryWhere(userId, filters);
 
   const skip = (page - 1) * limit;
 

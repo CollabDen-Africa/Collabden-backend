@@ -1,6 +1,11 @@
 const walletService = require("../services/wallet.service");
 const bankAccountService = require("../services/bankAccount.service");
 const payoutService = require("../services/payout.service");
+const earningsService = require("../services/earnings.service");
+const {
+  transactionHistoryQuerySchema,
+  earningsQuerySchema,
+} = require("../../../schemas/payment.schema");
 
 // ─── Wallet ─────────────────────────────────────────────────────────────────
 
@@ -15,14 +20,38 @@ const getWallet = async (req, res) => {
 
 const getTransactions = async (req, res) => {
   try {
-    const { type, status, page, limit } = req.query;
+    const parsed = transactionHistoryQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      return res.status(400).json({
+        message: "Validation failed",
+        errors: parsed.error.issues.map((issue) => issue.message),
+      });
+    }
+
+    const { type, status, ...filters } = parsed.data;
     const result = await walletService.getTransactionHistory(req.user.id, {
-      type,
-      status,
-      page: page ? parseInt(page, 10) : 1,
-      limit: limit ? parseInt(limit, 10) : 20,
+      ...filters,
+      types: type,
+      statuses: status,
     });
     res.status(200).json(result);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+const getEarnings = async (req, res) => {
+  try {
+    const parsed = earningsQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      return res.status(400).json({
+        message: "Validation failed",
+        errors: parsed.error.issues.map((issue) => issue.message),
+      });
+    }
+
+    const overview = await earningsService.getEarningsOverview(req.user.id, parsed.data.months);
+    res.status(200).json(overview);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -139,6 +168,7 @@ const getWithdrawals = async (req, res) => {
 module.exports = {
   getWallet,
   getTransactions,
+  getEarnings,
   initializeFunding,
   verifyFunding,
   handleWebhook,
