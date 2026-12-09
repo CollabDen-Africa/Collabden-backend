@@ -10,9 +10,10 @@ const {
 const prisma = require("../../../config/prismaClient");
 const { buildSearchQueries } = require("../../../helpers/dashboardSearch");
 const { visibleActivityWhere } = require("../../projects/services/projectActivity.service");
+const { withDeadline } = require("../../../helpers/projectDeadline");
 
 const getUserActiveProjects = async (userId) => {
-  return await prisma.project.findMany({
+  const projects = await prisma.project.findMany({
     where: {
       isDeleted: false,
       OR: [
@@ -60,6 +61,8 @@ const getUserActiveProjects = async (userId) => {
     },
     orderBy: { updatedAt: "desc" },
   });
+
+  return projects.map((project) => withDeadline(project));
 };
 
 // Prisma delegate for each search group

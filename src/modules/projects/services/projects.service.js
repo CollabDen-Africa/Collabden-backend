@@ -17,6 +17,7 @@ const {
 const { resolveMessageVoiceUrls } = require("../../messaging/services/voiceUpload.service");
 const { resolveMessageAttachmentUrls } = require("./projectMessageAttachments.service");
 const { visibleActivityWhere } = require("./projectActivity.service");
+const { withDeadline } = require("../../../helpers/projectDeadline");
 const {
   COMPLETED_PROJECT_STATUS,
   getEscrowCompletionBlocker,
@@ -531,7 +532,7 @@ const getProjectListService = async (userId, filters = {}) => {
   );
 
   return {
-    projects,
+    projects: projects.map((p) => withDeadline(p)),
     meta: {
       total,
       page: parseInt(page),
@@ -623,7 +624,7 @@ const getProjectDetailsService = async (projectId, userId) => {
   await resolveMessageVoiceUrls(project.messages);
   await resolveMessageAttachmentUrls(project.messages);
 
-  return project;
+  return withDeadline(project);
 };
 
 const inviteCollaboratorService = async (
@@ -836,10 +837,18 @@ const getMyInvitesService = async (userId) => {
   return invites;
 };
 
+/** Whether an update's endDate (undefined = not being changed) differs from the current one. */
+const deadlineChanged = (currentEndDate, nextEndDate) => {
+  if (nextEndDate === undefined) return false;
+  const current = currentEndDate ? new Date(currentEndDate).getTime() : null;
+  const next = nextEndDate ? new Date(nextEndDate).getTime() : null;
+  return current !== next;
+};
+
 const updateProjectService = async (projectId, userId, updateData) => {
   const project = await prisma.project.findUnique({
     where: { id: projectId },
-    select: { ownerId: true, isDeleted: true, metadata: true, status: true },
+    select: { ownerId: true, isDeleted: true, metadata: true, status: true, endDate: true },
   });
 
   if (!project || project.isDeleted) {
@@ -964,6 +973,10 @@ const updateProjectService = async (projectId, userId, updateData) => {
       pricingType: updateData.pricingType !== undefined
         ? (updateData.pricingType || null)
         : undefined,
+      // A new deadline gets its own reminders.
+      ...(deadlineChanged(project.endDate, updateData.endDate)
+        ? { deadlineReminderSentAt: null, deadlinePassedNotifiedAt: null }
+        : {}),
     },
   });
 
@@ -973,7 +986,7 @@ const updateProjectService = async (projectId, userId, updateData) => {
     updateData,
   });
 
-  return updatedProject;
+  return withDeadline(updatedProject);
 };
 
 /**
@@ -1408,7 +1421,7 @@ const getMarketplaceProjectsService = async (userId, filters = {}) => {
   });
 
   return {
-    projects,
+    projects: projects.map((p) => withDeadline(p)),
     meta: {
       total,
       page: parseInt(page),
@@ -1444,7 +1457,7 @@ const getMarketplaceProjectSummaryService = async (projectId) => {
     throw new Error("Project summary not found, is private, or not open to collaborators.");
   }
 
-  return project;
+  return withDeadline(project);
 };
 
 const reportProjectService = async (projectId, reporterId, reportData) => {

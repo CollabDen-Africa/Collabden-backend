@@ -2,16 +2,15 @@
  * Filters and aggregation for the wallet's transaction history and earnings chart.
  * Pure (no Prisma client), so they can be unit tested.
  *
- * Dates are bucketed in Nigerian time (WAT, UTC+1). Nigeria doesn't observe
- * daylight saving, so a fixed offset is exact.
+ * Dates are bucketed in Nigerian time (WAT, UTC+1).
  */
 
 const { containsInsensitive } = require("./likePattern");
+const { WAT_OFFSET_MS } = require("./watTime");
 
 const TRANSACTION_TYPES = ["FUNDING", "WITHDRAWAL", "ESCROW_CREDIT", "ESCROW_DEBIT"];
 const TRANSACTION_STATUSES = ["PENDING", "COMPLETED", "FAILED", "REVERSED"];
 
-const WAT_OFFSET_MS = 60 * 60 * 1000;
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 

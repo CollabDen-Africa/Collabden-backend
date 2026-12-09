@@ -21,6 +21,7 @@ const router = Router();
  * /api/v1/dashboard/projects:
  *   get:
  *     summary: Fetch user active projects widget data
+ *     description: Each project includes a computed `deadline` object (see the ProjectDeadline schema), and `activities` leaves out entries the caller has cleared.
  *     tags: [Dashboard]
  *     security:
  *       - bearerAuth: []

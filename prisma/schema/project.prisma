@@ -35,6 +35,9 @@ model Project {
   startDate     DateTime
   endDate       DateTime?
   completedAt   DateTime?
+  // When the "deadline approaching" / "deadline passed" reminders went out. Cleared when endDate changes.
+  deadlineReminderSentAt   DateTime?
+  deadlinePassedNotifiedAt DateTime?
   coverImageUrl String?
   budget        Decimal?              @db.Decimal(12, 2)
   pricingType   String?

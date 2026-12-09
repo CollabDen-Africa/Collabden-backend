@@ -102,6 +102,35 @@ router.use(authMiddleware);
 
 /**
  * @swagger
+ * components:
+ *   schemas:
+ *     ProjectDeadline:
+ *       type: object
+ *       description: |
+ *         Computed from the project's endDate, which is treated as a calendar day in Nigerian
+ *         time (WAT): due on that day, overdue from the next. Included as `deadline` on
+ *         project list, details, marketplace and dashboard responses.
+ *       properties:
+ *         state:
+ *           type: string
+ *           enum: [NONE, ON_TRACK, DUE_SOON, OVERDUE, COMPLETED]
+ *           description: NONE = no deadline; DUE_SOON = due within 3 days or today; COMPLETED = project completed
+ *         daysLeft:
+ *           type: integer
+ *           nullable: true
+ *           description: Days until the due day (0 = today, negative = overdue). Null without a deadline.
+ *         dueDate:
+ *           type: string
+ *           format: date-time
+ *           nullable: true
+ *       example:
+ *         state: DUE_SOON
+ *         daysLeft: 2
+ *         dueDate: "2026-12-11T00:00:00.000Z"
+ */
+
+/**
+ * @swagger
  * /api/v1/projects:
  *   post:
  *     summary: Create a new project
@@ -986,6 +1015,10 @@ router.delete("/:id/tasks/:taskId/comments/:commentId", deleteProjectTaskComment
  * /api/v1/projects:
  *   get:
  *     summary: List all active projects for the user
+ *     description: |
+ *       Each project includes a computed `deadline` object (see the ProjectDeadline schema).
+ *       Active projects also get "deadline approaching" (3 days before) and "deadline passed"
+ *       notifications; changing endDate resets them.
  *     tags: [Projects]
  *     security:
  *       - bearerAuth: []
@@ -1048,6 +1081,10 @@ router.get("/", getProjects);
  * /api/v1/projects/marketplace:
  *   get:
  *     summary: Retrieve public projects open to collaboration with filters and search
+ *     description: |
+ *       Each project includes a computed `deadline` object (see the ProjectDeadline schema).
+ *       Active projects also get "deadline approaching" (3 days before) and "deadline passed"
+ *       notifications; changing endDate resets them.
  *     tags: [Projects]
  *     security:
  *       - bearerAuth: []
@@ -1111,6 +1148,10 @@ router.get("/marketplace", getMarketplace);
  * /api/v1/projects/marketplace/{id}/summary:
  *   get:
  *     summary: Retrieve public summary information of a marketplace project
+ *     description: |
+ *       The project includes a computed `deadline` object (see the ProjectDeadline schema).
+ *       Active projects also get "deadline approaching" (3 days before) and "deadline passed"
+ *       notifications; changing endDate resets them.
  *     tags: [Projects]
  *     security:
  *       - bearerAuth: []
@@ -1425,6 +1466,11 @@ router.patch("/:projectId/applications/:applicationId/cancel", cancelApplication
  * /api/v1/projects/{id}:
  *   get:
  *     summary: Get project workspace details
+ *     description: |
+ *       Activity entries the caller has cleared are left out of `activities`.
+ *       The project includes a computed `deadline` object (see the ProjectDeadline schema).
+ *       Active projects also get "deadline approaching" (3 days before) and "deadline passed"
+ *       notifications; changing endDate resets them.
  *     tags: [Projects]
  *     security:
  *       - bearerAuth: []
