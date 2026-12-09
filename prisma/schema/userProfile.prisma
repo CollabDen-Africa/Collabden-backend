@@ -150,6 +150,9 @@ model UserProfile {
   dataExportRequests     DataExportRequest[]
   supportTickets         SupportTicket[]
   hiddenActivities       ActivityLogHide[]
+  feedback               Feedback[]
+  featureRequests        FeatureRequest[]
+  featureRequestVotes    FeatureRequestVote[]
 
   // Notification Settings
   notificationSetting NotificationSetting?

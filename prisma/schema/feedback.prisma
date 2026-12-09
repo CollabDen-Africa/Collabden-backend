@@ -1,0 +1,77 @@
+// ─── Feedback & Feature Requests ────────────────────────────────────────────
+// Submitted from profile settings → Support. Feedback is private between the
+// user and the admins; feature requests are visible to every user, who can vote.
+
+enum FeedbackCategory {
+  GENERAL
+  BUG
+  USABILITY
+  PAYMENTS
+  OTHER
+}
+
+enum FeedbackStatus {
+  NEW
+  REVIEWED
+  CLOSED
+}
+
+enum FeatureRequestStatus {
+  OPEN
+  UNDER_REVIEW
+  PLANNED
+  IN_PROGRESS
+  DONE
+  DECLINED
+}
+
+model Feedback {
+  id         String           @id @default(cuid())
+  userId     String
+  subject    String
+  message    String
+  // Optional 1–5 rating of the user's experience.
+  rating     Int?
+  category   FeedbackCategory @default(GENERAL)
+  status     FeedbackStatus   @default(NEW)
+  adminNote  String?
+  reviewedAt DateTime?
+  user       UserProfile      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  @@index([userId])
+  @@index([status, createdAt])
+}
+
+model FeatureRequest {
+  id          String               @id @default(cuid())
+  userId      String
+  title       String
+  description String
+  status      FeatureRequestStatus @default(OPEN)
+  // Kept in step with FeatureRequestVote rows so lists can sort by votes.
+  voteCount   Int                  @default(0)
+  // Shown to users, e.g. why a request was declined.
+  adminNote   String?
+  user        UserProfile          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  votes       FeatureRequestVote[]
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  @@index([userId])
+  @@index([status])
+  @@index([voteCount])
+}
+
+model FeatureRequestVote {
+  id               String         @id @default(cuid())
+  featureRequestId String
+  userId           String
+  featureRequest   FeatureRequest @relation(fields: [featureRequestId], references: [id], onDelete: Cascade)
+  user             UserProfile    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt        DateTime       @default(now())
+
+  @@unique([featureRequestId, userId])
+  @@index([userId])
+}

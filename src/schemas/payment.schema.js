@@ -1,5 +1,6 @@
 const { z } = require("zod");
 const { TRANSACTION_TYPES, TRANSACTION_STATUSES, buildDateRange } = require("../helpers/walletReports");
+const { enumListQuery, intQuery, searchQuery } = require("./query.schema");
 
 /**
  * Schema for initializing wallet funding via Flutterwave.
@@ -48,33 +49,6 @@ const requestWithdrawalSchema = z.object({
     .min(1000, "Minimum withdrawal amount is ₦1,000"),
 });
 
-/** Optional comma-separated list of enum values, case-insensitive ("funding,withdrawal"). */
-const enumListQuery = (values, name) =>
-  z
-    .string()
-    .optional()
-    .transform((val) =>
-      val ? [...new Set(val.split(",").map((v) => v.trim().toUpperCase()).filter(Boolean))] : undefined
-    )
-    .pipe(
-      z
-        .array(z.enum(values, { error: `${name} must be any of: ${values.join(", ")}.` }))
-        .optional()
-    );
-
-const intQuery = (name, { min, max, fallback }) =>
-  z
-    .string()
-    .optional()
-    .transform((val) => (val ? Number(val) : fallback))
-    .pipe(
-      z
-        .number({ error: `${name} must be a number.` })
-        .int({ message: `${name} must be a whole number.` })
-        .min(min, { message: `${name} must be between ${min} and ${max}.` })
-        .max(max, { message: `${name} must be between ${min} and ${max}.` })
-    );
-
 // A calendar date (YYYY-MM-DD, a whole day in WAT) or a full ISO date-time.
 const dateQuery = (name) =>
   z
@@ -90,12 +64,7 @@ const transactionHistoryQuerySchema = z
   .object({
     type: enumListQuery(TRANSACTION_TYPES, "type"),
     status: enumListQuery(TRANSACTION_STATUSES, "status"),
-    q: z
-      .string()
-      .trim()
-      .max(100, { message: "Search query must be at most 100 characters." })
-      .optional()
-      .transform((val) => val || undefined),
+    q: searchQuery(100),
     from: dateQuery("from"),
     to: dateQuery("to"),
     page: intQuery("page", { min: 1, max: 10000, fallback: 1 }),

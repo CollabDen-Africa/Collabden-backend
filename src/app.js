@@ -36,6 +36,9 @@ const adminVerificationRoutes = require("./modules/admin/routes/adminVerificatio
 const adminSubscriptionsRoutes = require("./modules/admin/routes/adminSubscriptions.route");
 const adminSupportTicketsRoutes = require("./modules/admin/routes/adminSupportTickets.route");
 const adminSettingsRoutes = require("./modules/admin/routes/adminSettings.route");
+const adminFeedbackRoutes = require("./modules/admin/routes/adminFeedback.route");
+const feedbackRoutes = require("./modules/feedback/routes/feedback.route");
+const featureRequestRoutes = require("./modules/feedback/routes/featureRequest.route");
 const path = require("path");
 const app = express();
 app.use(express.static(path.join(__dirname, "../public")));
@@ -76,6 +79,8 @@ app.use("/api/v1/waitlist", waitlistRoutes);
 app.use("/api/v1/payments", paymentRoutes);
 app.use("/api/v1/projects", escrowRoutes);
 app.use("/api/v1/subscriptions", subscriptionRoutes);
+app.use("/api/v1/feedback", feedbackRoutes);
+app.use("/api/v1/feature-requests", featureRequestRoutes);
 app.use("/api/v1/admin/auth", adminAuthRoutes);
 app.use("/api/v1/admin/users", adminUsersRoutes);
 app.use("/api/v1/admin/permissions", adminPermissionsRoutes);
@@ -91,6 +96,7 @@ app.use("/api/v1/admin/verification", adminVerificationRoutes);
 app.use("/api/v1/admin/subscriptions", adminSubscriptionsRoutes);
 app.use("/api/v1/admin/support-tickets", adminSupportTicketsRoutes);
 app.use("/api/v1/admin/settings", adminSettingsRoutes);
+app.use("/api/v1/admin/feedback", adminFeedbackRoutes);
 
 const multer = require("multer");
 app.use((err, req, res, next) => {
