@@ -7,11 +7,7 @@
 
 const SEARCH_TYPES = ["projects", "collaborators", "agreements", "tasks", "files"];
 
-// Prisma passes `contains` straight into ILIKE, so escape LIKE wildcards to
-// make "%" and "_" match literally instead of matching everything.
-const escapeLikePattern = (value) => value.replace(/[\\%_]/g, "\\$&");
-
-const contains = (q) => ({ contains: escapeLikePattern(q), mode: "insensitive" });
+const { escapeLikePattern, containsInsensitive: contains } = require("./likePattern");
 
 // Same rule as requireProjectAccess: owner, or an active collaborator.
 const buildAccessibleProjectWhere = (userId) => ({

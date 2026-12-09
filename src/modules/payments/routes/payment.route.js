@@ -11,6 +11,7 @@ const {
 const {
   getWallet,
   getTransactions,
+  getEarnings,
   initializeFunding,
   verifyFunding,
   handleWebhook,
@@ -206,23 +207,44 @@ router.get("/wallet", getWallet);
  * /api/v1/payments/transactions:
  *   get:
  *     summary: Get transaction history
- *     description: Returns paginated transaction history for the authenticated user. Supports filtering by type and status.
+ *     description: |
+ *       Returns paginated transaction history for the authenticated user, newest first.
+ *       Supports search (`q`), type and status filters, and a date range. Bare dates
+ *       (YYYY-MM-DD) are whole days in Nigerian time (WAT), and `to` is inclusive.
  *     tags: [Payments]
  *     security:
  *       - bearerAuth: []
  *     parameters:
  *       - in: query
+ *         name: q
+ *         schema:
+ *           type: string
+ *           maxLength: 100
+ *         description: Search the description or reference (case-insensitive). A number such as 5000 or ₦5,000 also matches that exact amount.
+ *       - in: query
  *         name: type
  *         schema:
  *           type: string
- *           enum: [FUNDING, WITHDRAWAL, ESCROW_CREDIT, ESCROW_DEBIT]
- *         description: Filter by transaction type
+ *           example: ESCROW_CREDIT,WITHDRAWAL
+ *         description: One or more of FUNDING, WITHDRAWAL, ESCROW_CREDIT, ESCROW_DEBIT, comma-separated (case-insensitive)
  *       - in: query
  *         name: status
  *         schema:
  *           type: string
- *           enum: [PENDING, COMPLETED, FAILED, REVERSED]
- *         description: Filter by transaction status
+ *           example: COMPLETED
+ *         description: One or more of PENDING, COMPLETED, FAILED, REVERSED, comma-separated (case-insensitive)
+ *       - in: query
+ *         name: from
+ *         schema:
+ *           type: string
+ *           example: 2026-11-01
+ *         description: Start date (YYYY-MM-DD) or ISO date-time
+ *       - in: query
+ *         name: to
+ *         schema:
+ *           type: string
+ *           example: 2026-11-30
+ *         description: End date, inclusive (YYYY-MM-DD) or ISO date-time
  *       - in: query
  *         name: page
  *         schema:
@@ -234,7 +256,8 @@ router.get("/wallet", getWallet);
  *         schema:
  *           type: integer
  *           default: 20
- *         description: Items per page
+ *           maximum: 100
+ *         description: Items per page (1-100)
  *     responses:
  *       200:
  *         description: Transaction history retrieved
@@ -258,10 +281,58 @@ router.get("/wallet", getWallet);
  *                       type: integer
  *                     totalPages:
  *                       type: integer
+ *       400:
+ *         description: Validation failed (unknown type or status, bad date, from after to, bad page or limit)
  *       401:
  *         description: Unauthorized
  */
 router.get("/transactions", getTransactions);
+
+/**
+ * @swagger
+ * /api/v1/payments/earnings:
+ *   get:
+ *     summary: Earnings overview and monthly chart data
+ *     description: |
+ *       All-time totals plus a month-by-month series for the earnings chart, covering the
+ *       last `months` calendar months (Nigerian time) up to and including the current one,
+ *       oldest first. Every month is included, with zeros where nothing happened.
+ *
+ *       - earned: escrow payments received. Wallet top-ups are the user's own money, so they don't count.
+ *       - withdrawn: completed payouts. Refunds of failed payouts are left out.
+ *       - pendingWithdrawals: payouts still processing.
+ *       - inEscrow: still owed to the user on funded escrows (allocated minus released).
+ *     tags: [Payments]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: months
+ *         schema:
+ *           type: integer
+ *           default: 6
+ *           minimum: 1
+ *           maximum: 24
+ *     responses:
+ *       200:
+ *         description: Earnings overview
+ *         content:
+ *           application/json:
+ *             example:
+ *               currency: NGN
+ *               months: 3
+ *               totals: { earned: 150000, withdrawn: 50000, pendingWithdrawals: 0, inEscrow: 20000 }
+ *               periodEarned: 100000
+ *               series:
+ *                 - { month: "2026-10", label: Oct, year: 2026, earned: 0, withdrawn: 0 }
+ *                 - { month: "2026-11", label: Nov, year: 2026, earned: 60000, withdrawn: 50000 }
+ *                 - { month: "2026-12", label: Dec, year: 2026, earned: 40000, withdrawn: 0 }
+ *       400:
+ *         description: months must be a whole number between 1 and 24
+ *       401:
+ *         description: Unauthorized
+ */
+router.get("/earnings", getEarnings);
 
 // ─── Funding ────────────────────────────────────────────────────────────────
 
