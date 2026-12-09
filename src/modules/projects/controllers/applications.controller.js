@@ -111,7 +111,7 @@ const reviewApplication = async (req, res) => {
       application,
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    res.status(error.status || 500).json({ error: error.message });
   }
 };
 

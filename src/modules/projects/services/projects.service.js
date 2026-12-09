@@ -768,6 +768,11 @@ const respondToInviteService = async (projectId, userId, action) => {
 
   const isAccepting = action === "ACCEPT";
 
+  // Declining still works so pending invites can be cleared out.
+  if (isAccepting) {
+    assertProjectNotCompleted(invite.project, "Invites can't be accepted.");
+  }
+
   const updated = await prisma.projectCollaborator.update({
     where: { projectId_userId: { projectId, userId } },
     data: {
