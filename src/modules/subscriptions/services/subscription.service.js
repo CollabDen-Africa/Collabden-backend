@@ -77,7 +77,7 @@ const subscribe = async (userId, tier, billingCycle) => {
   }
 
   const plan = await getPlanByTier(tier);
-  if (!plan) throw new Error("Invalid subscription tier.");
+  if (!plan) throw new Error("Subscription plan is not configured. Please contact support.");
 
   const amount = billingCycle === "ANNUAL" ? plan.priceAnnual : plan.priceMonthly;
 

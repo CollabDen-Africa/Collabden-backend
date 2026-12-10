@@ -1,9 +1,9 @@
 const { z } = require("zod");
 
 const subscribeSchema = z.object({
-  tier: z.enum(["ADVANCE", "PRO", "ELITE"], {
+  tier: z.enum(["BASIC", "ADVANCE", "PRO", "ELITE"], {
     required_error: "Subscription tier is required.",
-    invalid_type_error: "Invalid subscription tier. Must be ADVANCE, PRO, or ELITE.",
+    invalid_type_error: "Invalid subscription tier. Must be BASIC, ADVANCE, PRO, or ELITE.",
   }),
   billingCycle: z.enum(["MONTHLY", "ANNUAL"], {
     required_error: "Billing cycle is required.",
