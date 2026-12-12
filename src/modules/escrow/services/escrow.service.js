@@ -9,6 +9,7 @@ const {
   planCollaboratorRemoval,
 } = require("../../../helpers/escrowTerms");
 const { assertProjectNotCompleted } = require("../../../helpers/projectCompletion");
+const { withFundingDeadline, getFundingDeadlineInfo } = require("../../../helpers/fundingDeadline");
 
 // Owners may nudge a collaborator about a pending approval at most once per window.
 const ESCROW_REMINDER_COOLDOWN_HOURS = 24;
@@ -156,7 +157,7 @@ const getOwnerEscrowForReview = async (projectId, ownerId, include = {}) => {
  * @returns {object} The created Escrow with allocations and milestones
  */
 const configureEscrow = async (projectId, ownerId, data) => {
-  const { totalAmount, agreementId, reviewPeriodDays, milestones } = data;
+  const { totalAmount, agreementId, reviewPeriodDays, milestones, fundingDeadline } = data;
 
   // 1. Verify project exists and requester is owner
   const project = await prisma.project.findUnique({
@@ -200,6 +201,7 @@ const configureEscrow = async (projectId, ownerId, data) => {
         agreementId,
         totalAmount,
         reviewPeriodDays: reviewPeriodDays || 7,
+        fundingDeadline: fundingDeadline ? new Date(fundingDeadline) : null,
         status: "PENDING_FUNDING",
       },
     });
@@ -313,7 +315,7 @@ const findEscrowByProject = async (projectId, userId) => {
     },
   });
 
-  return escrow;
+  return withFundingDeadline(escrow);
 };
 
 /**
@@ -505,7 +507,7 @@ const fundEscrow = async (projectId, ownerId) => {
     });
   }
 
-  return updatedEscrow;
+  return withFundingDeadline(updatedEscrow);
 };
 
 /**
@@ -520,6 +522,8 @@ const notConfiguredEscrowStatus = () => ({
   releasedAmount: 0,
   remainingAmount: 0,
   reviewPeriodDays: null,
+  fundingDeadline: null,
+  fundingDeadlineInfo: getFundingDeadlineInfo(null),
   milestoneStats: {
     total: 0,
     pending: 0,
@@ -562,6 +566,8 @@ const getEscrowStatus = async (projectId, userId) => {
     releasedAmount: escrow.releasedAmount,
     remainingAmount: Number(escrow.fundedAmount) - Number(escrow.releasedAmount),
     reviewPeriodDays: escrow.reviewPeriodDays,
+    fundingDeadline: escrow.fundingDeadline,
+    fundingDeadlineInfo: escrow.fundingDeadlineInfo,
     milestoneStats,
     allocations: escrow.allocations.map((a) => ({
       userId: a.userId,
@@ -586,7 +592,7 @@ const getEscrowStatus = async (projectId, userId) => {
  * @returns {object} The updated escrow with allocations and milestones
  */
 const updateEscrowTerms = async (projectId, ownerId, data) => {
-  const { totalAmount, agreementId, reviewPeriodDays, milestones } = data;
+  const { totalAmount, agreementId, reviewPeriodDays, milestones, fundingDeadline } = data;
 
   const { project, escrow } = await getOwnerEscrowForReview(projectId, ownerId, { allocations: true });
 
@@ -603,6 +609,11 @@ const updateEscrowTerms = async (projectId, ownerId, data) => {
   );
 
   const nextReviewPeriodDays = reviewPeriodDays ?? escrow.reviewPeriodDays;
+  const nextFundingDeadline =
+    fundingDeadline === undefined ? escrow.fundingDeadline : fundingDeadline ? new Date(fundingDeadline) : null;
+  const fundingDeadlineChanged =
+    (escrow.fundingDeadline ? escrow.fundingDeadline.getTime() : null) !==
+    (nextFundingDeadline ? nextFundingDeadline.getTime() : null);
   const removedUserIds = escrow.allocations
     .map((a) => a.userId)
     .filter((userId) => !(userId in allocationByUser));
@@ -616,6 +627,14 @@ const updateEscrowTerms = async (projectId, ownerId, data) => {
         totalAmount,
         reviewPeriodDays: nextReviewPeriodDays,
         agreementId: agreementId || escrow.agreementId,
+        ...(fundingDeadlineChanged
+          ? {
+              fundingDeadline: nextFundingDeadline,
+              // A new deadline gets its own reminders.
+              fundingReminderSentAt: null,
+              fundingDeadlinePassedNotifiedAt: null,
+            }
+          : {}),
       },
     });
     if (count === 0) {

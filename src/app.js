@@ -19,6 +19,7 @@ const paymentRoutes = require("./modules/payments/routes/payment.route");
 const escrowRoutes = require("./modules/escrow/routes/escrow.route");
 const { initEscrowAutoRelease } = require("./jobs/escrowAutoRelease");
 const { initProjectDeadlineReminders } = require("./jobs/projectDeadlines");
+const { initEscrowFundingDeadlineReminders } = require("./jobs/escrowFundingDeadlines");
 const subscriptionRoutes = require("./modules/subscriptions/routes/subscription.route");
 const notificationSettingRoutes = require("./modules/notifications/routes/notificationSetting.route");
 const adminAuthRoutes = require("./modules/admin/routes/adminAuth.route");
@@ -127,6 +128,7 @@ initEscrowAutoRelease();
 
 // Initialize project deadline reminder scheduler
 initProjectDeadlineReminders();
+initEscrowFundingDeadlineReminders();
 
 const PORT = process.env.PORT || 5050;
 server.listen(PORT, () => {

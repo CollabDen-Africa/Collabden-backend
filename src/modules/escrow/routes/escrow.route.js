@@ -72,9 +72,35 @@ const {
  *         reviewPeriodDays:
  *           type: integer
  *           example: 7
+ *         fundingDeadline:
+ *           type: string
+ *           format: date-time
+ *           nullable: true
+ *           description: Day the owner plans to fund by (WAT calendar day). Reminders only; funding stays open after it.
+ *         fundingDeadlineInfo:
+ *           $ref: '#/components/schemas/FundingDeadline'
  *         createdAt:
  *           type: string
  *           format: date-time
+ *
+ *     FundingDeadline:
+ *       type: object
+ *       description: |
+ *         Computed funding deadline status. `NONE` = no deadline, `ON_TRACK`, `DUE_SOON` (within 3 days or today),
+ *         `OVERDUE` (passed and still unfunded), `FUNDED` (escrow funded; the deadline no longer matters).
+ *         `daysLeft` counts WAT calendar days (0 = today, negative = overdue) and is null without a deadline.
+ *       properties:
+ *         state:
+ *           type: string
+ *           enum: [NONE, ON_TRACK, DUE_SOON, OVERDUE, FUNDED]
+ *         daysLeft:
+ *           type: integer
+ *           nullable: true
+ *           example: 2
+ *         dueDate:
+ *           type: string
+ *           format: date-time
+ *           nullable: true
  *
  *     EscrowMilestone:
  *       type: object
@@ -311,6 +337,12 @@ router.patch(
  *                 maximum: 30
  *                 default: 7
  *                 description: Number of days the project owner has to review submitted milestones before auto-release
+ *               fundingDeadline:
+ *                 type: string
+ *                 description: |
+ *                   Optional. ISO 8601 date or date-time the owner plans to fund by, today (WAT) or later.
+ *                   The owner is reminded 3 days before and once after it passes; the escrow stays open for funding.
+ *                 example: "2027-01-20T00:00:00.000Z"
  *               milestones:
  *                 type: array
  *                 description: "Payment milestones. Each collaborator assigned to a milestone receives the FULL milestone amount. Allocations are computed automatically."
@@ -404,7 +436,9 @@ router.get("/:projectId/escrow", requireProjectAccess, getProjectEscrow);
  *       **Project owner only.** Replaces the escrow terms while the escrow is still `PENDING_FUNDING`.
  *       `milestones` and `totalAmount` replace the existing terms wholesale (same rules as configuring:
  *       each collaborator on a milestone receives the full milestone amount, and `totalAmount` must equal
- *       the effective milestone cost). `reviewPeriodDays` and `agreementId` keep their current values when omitted.
+ *       the effective milestone cost). `reviewPeriodDays`, `agreementId` and `fundingDeadline` keep their current
+ *       values when omitted; send `fundingDeadline: null` to remove the deadline. A new funding deadline
+ *       gets its own reminders.
  *
  *       **Approval reset:** every collaborator's approval goes back to `PENDING`, and each collaborator is
  *       notified to review the new terms. Collaborators left out of the new milestones are removed from the
@@ -436,6 +470,10 @@ router.get("/:projectId/escrow", requireProjectAccess, getProjectEscrow);
  *                 type: integer
  *                 minimum: 1
  *                 maximum: 30
+ *               fundingDeadline:
+ *                 type: string
+ *                 nullable: true
+ *                 description: ISO 8601 date or date-time, today (WAT) or later. null removes it.
  *               milestones:
  *                 type: array
  *                 items:
@@ -613,6 +651,8 @@ router.delete(
  *               releasedAmount: "0"
  *               remainingAmount: 0
  *               reviewPeriodDays: 7
+ *               fundingDeadline: "2027-01-20T00:00:00.000Z"
+ *               fundingDeadlineInfo: { state: "ON_TRACK", daysLeft: 39, dueDate: "2027-01-20T00:00:00.000Z" }
  *               milestoneStats: { total: 2, pending: 2, inProgress: 0, submitted: 0, approved: 0, released: 0, disputed: 0 }
  *               allocations:
  *                 - userId: "u2"

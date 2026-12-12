@@ -39,6 +39,9 @@ model Escrow {
   status           EscrowStatus       @default(PENDING_FUNDING)
   reviewPeriodDays Int                @default(7)
   fundingDeadline  DateTime?
+  // When the funding deadline reminders went out (cleared when the deadline changes).
+  fundingReminderSentAt           DateTime?
+  fundingDeadlinePassedNotifiedAt DateTime?
   fundingReference String?            @unique
   project          Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
   agreement        LegalAgreement     @relation(fields: [agreementId], references: [id])
