@@ -91,6 +91,10 @@ router.use(authMiddleware);
  *                   type: object
  *       400:
  *         description: Validation failed
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ValidationError'
  *   post:
  *     summary: Post a feature request
  *     description: Your own vote is counted straight away. Limited to 5 an hour per user.
@@ -112,6 +116,10 @@ router.use(authMiddleware);
  *         description: "{ message, featureRequest }"
  *       400:
  *         description: Validation failed
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ValidationError'
  *       429:
  *         description: Too many requests; try again later
  */

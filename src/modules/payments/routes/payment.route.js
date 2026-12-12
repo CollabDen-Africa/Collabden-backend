@@ -283,6 +283,10 @@ router.get("/wallet", getWallet);
  *                       type: integer
  *       400:
  *         description: Validation failed (unknown type or status, bad date, from after to, bad page or limit)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ValidationError'
  *       401:
  *         description: Unauthorized
  */
@@ -329,6 +333,10 @@ router.get("/transactions", getTransactions);
  *                 - { month: "2026-12", label: Dec, year: 2026, earned: 40000, withdrawn: 0 }
  *       400:
  *         description: months must be a whole number between 1 and 24
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ValidationError'
  *       401:
  *         description: Unauthorized
  */
