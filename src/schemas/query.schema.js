@@ -41,6 +41,33 @@ const searchQuery = (max = 100) =>
     .optional()
     .transform((val) => val || undefined);
 
+/**
+ * Optional comma-separated list of free-text terms ("Mixing, vocals"), trimmed,
+ * lowercased and de-duplicated. Blank becomes undefined.
+ */
+const termListQuery = (name, { maxItems = 20, maxLength = 60 } = {}) =>
+  z
+    .string()
+    .optional()
+    .transform((val) =>
+      val
+        ? [...new Set(val.split(",").map((v) => v.trim().toLowerCase()).filter(Boolean))]
+        : []
+    )
+    .pipe(
+      z
+        .array(z.string().max(maxLength, { message: `Each ${name} value must be at most ${maxLength} characters.` }))
+        .max(maxItems, { message: `${name} accepts at most ${maxItems} values.` })
+    )
+    .transform((list) => (list.length ? list : undefined));
+
+/** Optional "true"/"false" flag. */
+const booleanQuery = (name) =>
+  z
+    .enum(["true", "false"], { error: `${name} must be true or false.` })
+    .optional()
+    .transform((val) => (val === undefined ? undefined : val === "true"));
+
 /** Express query → { data } or { errors } in the same shape validateRequest uses. */
 const parseQuery = (schema, query) => {
   const result = schema.safeParse(query);
@@ -49,6 +76,8 @@ const parseQuery = (schema, query) => {
 };
 
 module.exports = {
+  termListQuery,
+  booleanQuery,
   enumListQuery,
   intQuery,
   searchQuery,

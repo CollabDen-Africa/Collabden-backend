@@ -1,16 +1,16 @@
 const collaboratorService = require("../services/collaborator.service");
+const { parseQuery } = require("../../../schemas/query.schema");
+const { collaboratorListQuerySchema } = require("../../../schemas/collaborator.schema");
+const { sendValidationError } = require("../../../helpers/validationError");
 
 const getCollaborators = async (req, res) => {
   try {
-    const { name, skills, genres, role, openToCollaborate } = req.query;
-    const currentUserId = req.user?.id;
+    const { data, errors } = parseQuery(collaboratorListQuerySchema, req.query);
+    if (errors) return sendValidationError(res, errors);
+
     const collaborators = await collaboratorService.listCollaborators({
-      name,
-      skills,
-      genres,
-      role,
-      openToCollaborate,
-      excludeUserId: currentUserId,
+      ...data,
+      excludeUserId: req.user?.id,
     });
     res.status(200).json(collaborators);
   } catch (error) {
@@ -21,14 +21,12 @@ const getCollaborators = async (req, res) => {
 
 const getConnectedCollaborators = async (req, res) => {
   try {
-    const { name, skills, genres, role, openToCollaborate } = req.query;
+    const { data, errors } = parseQuery(collaboratorListQuerySchema, req.query);
+    if (errors) return sendValidationError(res, errors);
+
     const currentUserId = req.user.id;
     const collaborators = await collaboratorService.listCollaborators({
-      name,
-      skills,
-      genres,
-      role,
-      openToCollaborate,
+      ...data,
       excludeUserId: currentUserId,
       connectedToUserId: currentUserId,
     });
