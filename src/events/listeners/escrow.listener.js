@@ -1,6 +1,7 @@
 const EVENT_TYPES = require("../eventTypes");
 const { createNotification } = require("../../modules/notifications/services/notification.service");
 const { sendToUser } = require("../../config/websocket");
+const { formatDeadlineDate } = require("../../helpers/projectDeadline");
 
 /**
  * Register all escrow-related event listeners on the Redis subscriber.
@@ -20,6 +21,7 @@ const registerEscrowListeners = (subscriberClient) => {
     EVENT_TYPES.ESCROW_APPROVAL_REMINDER,
     EVENT_TYPES.ESCROW_TERMS_UPDATED,
     EVENT_TYPES.ESCROW_COLLABORATOR_REMOVED,
+    EVENT_TYPES.MILESTONE_DUE_DATE_CHANGED,
     (err) => {
       if (err) {
         console.error("[Subscriber] Failed to subscribe to escrow events:", err.message);
@@ -74,6 +76,10 @@ const registerEscrowListeners = (subscriberClient) => {
 
         case EVENT_TYPES.ESCROW_COLLABORATOR_REMOVED:
           await handleEscrowCollaboratorRemoved(payload);
+          break;
+
+        case EVENT_TYPES.MILESTONE_DUE_DATE_CHANGED:
+          await handleMilestoneDueDateChanged(payload);
           break;
       }
     } catch (error) {
@@ -298,6 +304,26 @@ const handleEscrowCollaboratorRemoved = async ({ projectId, projectName, collabo
 
   sendToUser(collaboratorId, { type: "NOTIFICATION", data: notification });
   sendToUser(collaboratorId, { type: "ESCROW_COLLABORATOR_REMOVED", data: { projectId, projectName } });
+};
+
+/**
+ * Handle MILESTONE_DUE_DATE_CHANGED:
+ * - Tell each collaborator on the milestone its new due date.
+ */
+const handleMilestoneDueDateChanged = async ({ projectId, projectName, milestoneId, milestoneTitle, collaboratorIds = [], dueDate }) => {
+  console.log(`[Listener] Processing MILESTONE_DUE_DATE_CHANGED for milestone ${milestoneId}`);
+
+  for (const collaboratorId of new Set(collaboratorIds)) {
+    const notification = await createNotification({
+      userId: collaboratorId,
+      title: "Milestone Due Date Changed",
+      message: `The milestone "${milestoneTitle}" in "${projectName}" is now due ${formatDeadlineDate(dueDate)}.`,
+      type: "MILESTONE_DUE_DATE_CHANGED",
+      link: `/projects/${projectId}/escrow`,
+    });
+
+    sendToUser(collaboratorId, { type: "NOTIFICATION", data: notification });
+  }
 };
 
 module.exports = { registerEscrowListeners };

@@ -10,6 +10,7 @@ const {
   updateEscrowSchema,
   approveEscrowSchema,
   submitMilestoneSchema,
+  updateMilestoneDueDateSchema,
   disputeMilestoneSchema,
   resolveDisputeSchema,
 } = require("../../../schemas/escrow.schema");
@@ -24,6 +25,7 @@ const {
   fundEscrow,
   submitMilestone,
   approveMilestone,
+  updateMilestoneDueDate,
   getMilestone,
   disputeMilestone,
   resolveDispute,
@@ -917,6 +919,69 @@ router.patch(
   requireProjectAccess,
   requireIdentityVerified,
   approveMilestone
+);
+
+/**
+ * @swagger
+ * /api/v1/projects/{projectId}/escrow/milestones/{milestoneId}/due-date:
+ *   patch:
+ *     summary: Move a funded milestone's due date (owner only)
+ *     description: |
+ *       Allowed while the milestone is `PENDING` or `IN_PROGRESS` on a funded escrow.
+ *       Rejected for `SUBMITTED`, `AWAITING_REVIEW`, `APPROVED`, `DISPUTED` and `PAYMENT_RELEASED`.
+ *       Before funding (`PENDING_FUNDING`), change due dates through `PUT /projects/{projectId}/escrow`
+ *       instead, which asks collaborators to approve the terms again.
+ *       Does not change `reviewDeadline` or auto-release. Logs `MILESTONE_DUE_DATE_CHANGED` in the
+ *       escrow and project activity, and notifies the milestone's collaborators.
+ *       A date-only value (`2027-01-20`) means midnight UTC on that day.
+ *     tags: [Escrow]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: projectId
+ *         required: true
+ *         schema:
+ *           type: string
+ *       - in: path
+ *         name: milestoneId
+ *         required: true
+ *         schema:
+ *           type: string
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [dueDate]
+ *             properties:
+ *               dueDate:
+ *                 type: string
+ *                 description: ISO 8601 date or date-time, in the future
+ *                 example: "2027-01-20T17:00:00.000Z"
+ *     responses:
+ *       200:
+ *         description: Due date updated
+ *         content:
+ *           application/json:
+ *             example:
+ *               message: "Milestone due date updated"
+ *               milestone: { id: "ms_1", escrowId: "esc_1", title: "Mixdown", status: "IN_PROGRESS", dueDate: "2027-01-20T17:00:00.000Z", reviewDeadline: null }
+ *       400:
+ *         description: Missing, invalid or past dueDate
+ *       403:
+ *         description: Not the project owner
+ *       404:
+ *         description: Project or milestone not found
+ *       409:
+ *         description: Escrow not funded yet, milestone status doesn't allow it, or the project is completed
+ */
+router.patch(
+  "/:projectId/escrow/milestones/:milestoneId/due-date",
+  requireProjectAccess,
+  validateRequest(updateMilestoneDueDateSchema),
+  updateMilestoneDueDate
 );
 
 /**

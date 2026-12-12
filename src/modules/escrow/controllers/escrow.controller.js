@@ -142,6 +142,20 @@ const approveMilestone = async (req, res) => {
   }
 };
 
+const updateMilestoneDueDate = async (req, res) => {
+  try {
+    const milestone = await milestoneService.updateMilestoneDueDate(
+      req.params.projectId,
+      req.params.milestoneId,
+      req.user.id,
+      req.body.dueDate
+    );
+    res.status(200).json({ message: "Milestone due date updated", milestone });
+  } catch (error) {
+    res.status(error.status || 400).json({ error: error.message });
+  }
+};
+
 const getMilestone = async (req, res) => {
   try {
     const result = await milestoneService.getMilestoneDetails(
@@ -225,6 +239,7 @@ module.exports = {
   fundEscrow,
   submitMilestone,
   approveMilestone,
+  updateMilestoneDueDate,
   getMilestone,
   disputeMilestone,
   resolveDispute,

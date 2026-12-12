@@ -83,6 +83,19 @@ const submitMilestoneSchema = z.object({
 });
 
 /**
+ * Schema for moving a funded milestone's due date. Must be in the future.
+ */
+const updateMilestoneDueDateSchema = z.object({
+  dueDate: z
+    .union([z.iso.datetime({ offset: true }), z.iso.date()], {
+      error: "dueDate must be an ISO 8601 date (2027-01-20) or date-time",
+    })
+    .refine((value) => new Date(value).getTime() > Date.now(), {
+      error: "dueDate must be in the future",
+    }),
+});
+
+/**
  * Schema for disputing a milestone.
  */
 const disputeMilestoneSchema = z.object({
@@ -108,6 +121,7 @@ module.exports = {
   updateEscrowSchema,
   approveEscrowSchema,
   submitMilestoneSchema,
+  updateMilestoneDueDateSchema,
   disputeMilestoneSchema,
   resolveDisputeSchema,
 };
