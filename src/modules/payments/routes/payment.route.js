@@ -61,7 +61,7 @@ const {
  *           type: string
  *         type:
  *           type: string
- *           enum: [FUNDING, WITHDRAWAL, ESCROW_CREDIT, ESCROW_DEBIT]
+ *           enum: [FUNDING, WITHDRAWAL, ESCROW_CREDIT, ESCROW_DEBIT, SUBSCRIPTION_PAYMENT]
  *         status:
  *           type: string
  *           enum: [PENDING, COMPLETED, FAILED, REVERSED]
@@ -226,7 +226,7 @@ router.get("/wallet", getWallet);
  *         schema:
  *           type: string
  *           example: ESCROW_CREDIT,WITHDRAWAL
- *         description: One or more of FUNDING, WITHDRAWAL, ESCROW_CREDIT, ESCROW_DEBIT, comma-separated (case-insensitive)
+ *         description: One or more of FUNDING, WITHDRAWAL, ESCROW_CREDIT, ESCROW_DEBIT, SUBSCRIPTION_PAYMENT, comma-separated (case-insensitive)
  *       - in: query
  *         name: status
  *         schema:

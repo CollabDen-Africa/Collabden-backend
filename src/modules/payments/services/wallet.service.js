@@ -144,7 +144,7 @@ const creditWallet = async (userId, amount, type, reference, description = null,
  *
  * @param {string} userId - The user's ID
  * @param {number} amount - Amount to debit
- * @param {string} type - Transaction type (e.g., WITHDRAWAL, ESCROW_DEBIT)
+ * @param {string} type - Transaction type (e.g., WITHDRAWAL, ESCROW_DEBIT, SUBSCRIPTION_PAYMENT)
  * @param {string} reference - Unique transaction reference
  * @param {string} [description] - Optional transaction description
  * @param {object} [metadata] - Optional metadata

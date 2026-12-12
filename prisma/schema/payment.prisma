@@ -5,6 +5,7 @@ enum TransactionType {
   WITHDRAWAL
   ESCROW_CREDIT
   ESCROW_DEBIT
+  SUBSCRIPTION_PAYMENT
 }
 
 enum TransactionStatus {

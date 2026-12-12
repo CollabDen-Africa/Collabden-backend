@@ -86,7 +86,7 @@ const subscribe = async (userId, tier, billingCycle) => {
   await walletService.debitWallet(
     userId,
     amount,
-    "ESCROW_DEBIT",
+    "SUBSCRIPTION_PAYMENT",
     reference,
     `${plan.name} Subscription (${billingCycle})`
   );
