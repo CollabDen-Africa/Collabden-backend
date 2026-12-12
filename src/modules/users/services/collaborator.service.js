@@ -1,14 +1,120 @@
 const prisma = require("../../../config/prismaClient");
 const { publishEvent } = require("../../../events/publisher");
 const EVENT_TYPES = require("../../../events/eventTypes");
+const { Prisma } = require("@prisma/client");
+const {
+  withCardDisplayName,
+  effectiveCollaboratorSort,
+  toActivityDay,
+  visibleCardStats,
+  DEFAULT_PAGE_LIMIT,
+} = require("../../../helpers/collaboratorCard");
+const { escapeLikePattern } = require("../../../helpers/likePattern");
 const {
   getPlatformGeneralSettings,
   getPlatformMarketplaceSettings,
   getPlatformUserSettings,
 } = require("../../../services/platformSettings.service");
 
+// Account states hidden from the directory.
+const HIDDEN_ACCOUNT_STATUSES = Prisma.sql`('DEACTIVATED', 'DELETED', 'SUSPENDED', 'BANNED')`;
+
+// Visible endorsements: approved by admins and not hidden by the recipient.
+const VISIBLE_ENDORSEMENT = Prisma.sql`e."recipientId" = u.id AND e."isApproved" = true AND e."isHidden" = false`;
+
+const SORT_ORDER = {
+  newest: Prisma.sql`"createdAt" DESC, id`,
+  rating: Prisma.sql`"averageRating" DESC NULLS LAST, "testimonialCount" DESC, "createdAt" DESC, id`,
+  projects: Prisma.sql`"projectCount" DESC, "createdAt" DESC, id`,
+  endorsements: Prisma.sql`"endorsementCount" DESC, "createdAt" DESC, id`,
+  active: Prisma.sql`"lastActiveAt" DESC, id`,
+};
+
+const CARD_SELECT = {
+  id: true,
+  displayName: true,
+  legalName: true,
+  firstName: true,
+  lastName: true,
+  avatarUrl: true,
+  bio: true,
+  role: true,
+  primaryRoles: true,
+  specializations: true,
+  experience: true,
+  skills: true,
+  genres: true,
+  openToCollaborate: true,
+  identityVerified: true,
+  tier: true,
+  createdAt: true,
+};
+
+/** IDs of the user's accepted connections. */
+const getConnectedUserIds = async (userId) => {
+  const connections = await prisma.userConnection.findMany({
+    where: {
+      status: "ACCEPTED",
+      OR: [{ senderId: userId }, { receiverId: userId }],
+    },
+    select: { senderId: true, receiverId: true },
+  });
+  return connections.map((c) => (c.senderId === userId ? c.receiverId : c.senderId));
+};
+
+/** SQL conditions on "UserProfile" u for the directory filters. */
+const buildCollaboratorConditions = ({ ids, excludeUserId, openFilter, name, skills, genres, role, verified, activeWithinDays }) => {
+  const conditions = [Prisma.sql`u."accountStatus"::text NOT IN ${HIDDEN_ACCOUNT_STATUSES}`];
+
+  if (ids) conditions.push(Prisma.sql`u.id IN (${Prisma.join(ids)})`);
+  if (excludeUserId) conditions.push(Prisma.sql`u.id <> ${excludeUserId}`);
+  if (openFilter !== undefined) conditions.push(Prisma.sql`u."openToCollaborate" = ${openFilter}`);
+  if (verified !== undefined) conditions.push(Prisma.sql`u."identityVerified" = ${verified}`);
+
+  if (activeWithinDays) {
+    const since = new Date(Date.now() - activeWithinDays * 24 * 60 * 60 * 1000);
+    conditions.push(Prisma.sql`u."lastActiveAt" >= ${since}`);
+  }
+
+  if (name) {
+    const pattern = `%${escapeLikePattern(name)}%`;
+    conditions.push(Prisma.sql`(
+      u."displayName" ILIKE ${pattern} OR u."firstName" ILIKE ${pattern}
+      OR u."lastName" ILIKE ${pattern} OR u."legalName" ILIKE ${pattern}
+    )`);
+  }
+
+  // Exact skill/genre, ignoring case: "mixing" finds "Mixing".
+  if (skills) {
+    conditions.push(Prisma.sql`EXISTS (SELECT 1 FROM unnest(u.skills) AS s WHERE lower(s) = ANY(${skills}::text[]))`);
+  }
+  if (genres) {
+    conditions.push(Prisma.sql`EXISTS (SELECT 1 FROM unnest(u.genres) AS g WHERE lower(g) = ANY(${genres}::text[]))`);
+  }
+
+  // Any of the roles, as a keyword: "producer" finds "Music Producer" in the
+  // profile's primary roles, specializations, role or experience, or an exact skill.
+  if (role) {
+    const patterns = role.map((term) => `%${escapeLikePattern(term)}%`);
+    conditions.push(Prisma.sql`(
+      EXISTS (SELECT 1 FROM unnest(u."primaryRoles" || u.specializations) AS r WHERE r ILIKE ANY(${patterns}::text[]))
+      OR u.role ILIKE ANY(${patterns}::text[])
+      OR u.experience ILIKE ANY(${patterns}::text[])
+      OR EXISTS (SELECT 1 FROM unnest(u.skills) AS s WHERE lower(s) = ANY(${role}::text[]))
+    )`);
+  }
+
+  return Prisma.join(conditions, " AND ");
+};
+
 /**
- * Retrieve collaborator profiles with optional filtering and searching.
+ * Collaborator directory: filtered profiles with rating and activity numbers.
+ * Used by the marketplace (every open profile) and "my connections".
+ *
+ * Returns a plain array when neither page nor limit is given (every match), or
+ * `{ collaborators, meta }` when they are.
+ *
+ * @param {object} filters - parsed collaboratorListQuerySchema plus excludeUserId / connectedToUserId
  */
 const listCollaborators = async (filters = {}) => {
   const {
@@ -17,6 +123,12 @@ const listCollaborators = async (filters = {}) => {
     genres,
     role,
     openToCollaborate,
+    verified,
+    minRating,
+    activeWithinDays,
+    sort = "newest",
+    page,
+    limit,
     excludeUserId,
     connectedToUserId,
   } = filters;
@@ -39,118 +151,115 @@ const listCollaborators = async (filters = {}) => {
       "Skill-based search is currently disabled by administrator."
     );
   }
-  // ───────────────────────────────────────────────────────────────────────────
 
-  const where = {};
+  const showRatings = marketplaceSettings.showCollaboratorRatings;
+  const appliedSort = effectiveCollaboratorSort(sort, showRatings);
+  const paginated = page !== undefined || limit !== undefined;
+  const pageNumber = page || 1;
+  const pageSize = limit || DEFAULT_PAGE_LIMIT;
+  const emptyResult = () =>
+    paginated
+      ? { collaborators: [], meta: { total: 0, page: pageNumber, limit: pageSize, totalPages: 0, sort: appliedSort } }
+      : [];
+
+  let ids;
   if (connectedToUserId) {
-    const connections = await prisma.userConnection.findMany({
-      where: {
-        status: "ACCEPTED",
-        OR: [
-          { senderId: connectedToUserId },
-          { receiverId: connectedToUserId },
-        ],
-      },
-      select: { senderId: true, receiverId: true },
-    });
-
-    const connectedUserIds = connections.map((connection) =>
-      connection.senderId === connectedToUserId
-        ? connection.receiverId
-        : connection.senderId,
-    );
-
-    where.id = { in: connectedUserIds };
-  } else if (excludeUserId) {
-    where.id = { not: excludeUserId };
+    ids = await getConnectedUserIds(connectedToUserId);
+    if (ids.length === 0) return emptyResult();
   }
 
   // Default to showing only users who are open to collaborate unless specified otherwise.
   // Fall back to defaultCollaboratorVisibility when caller doesn't pass a filter.
   let openFilter;
   if (openToCollaborate !== undefined) {
-    if (openToCollaborate === "all") {
-      openFilter = undefined;
-    } else {
-      openFilter = openToCollaborate === "true" || openToCollaborate === true;
-    }
+    openFilter = openToCollaborate === "all" ? undefined : openToCollaborate === "true" || openToCollaborate === true;
   } else if (!connectedToUserId) {
-    // Apply admin-configured default collaborator visibility
-    const defaultVis =
-      marketplaceSettings.defaultCollaboratorVisibility || "all";
-    if (defaultVis === "all") {
-      openFilter = undefined;
-    } else {
-      openFilter = true;
-    }
+    const defaultVis = marketplaceSettings.defaultCollaboratorVisibility || "all";
+    openFilter = defaultVis === "all" ? undefined : true;
   }
 
-  if (openFilter !== undefined) {
-    where.openToCollaborate = openFilter;
-  }
-
-  // Name filtering (checks display name, legal name, first name, last name)
-  if (name) {
-    where.OR = [
-      { displayName: { contains: name, mode: "insensitive" } },
-      { firstName: { contains: name, mode: "insensitive" } },
-      { lastName: { contains: name, mode: "insensitive" } },
-      { legalName: { contains: name, mode: "insensitive" } },
-    ];
-  }
-
-  // Skills filtering (supports comma-separated list or array)
-  if (skills) {
-    const skillsList =
-      typeof skills === "string"
-        ? skills.split(",").map((s) => s.trim())
-        : skills;
-    where.skills = { hasSome: skillsList };
-  }
-
-  // Genres filtering (supports comma-separated list or array)
-  if (genres) {
-    const genresList =
-      typeof genres === "string"
-        ? genres.split(",").map((g) => g.trim())
-        : genres;
-    where.genres = { hasSome: genresList };
-  }
-
-  // Role filtering (searches experience text or checks skills list)
-  if (role) {
-    const roleSearch = { experience: { contains: role, mode: "insensitive" } };
-    const skillSearch = { skills: { hasSome: [role] } };
-
-    if (where.OR) {
-      // If name filter OR is already set, we combine them
-      where.AND = [{ OR: where.OR }, { OR: [roleSearch, skillSearch] }];
-      delete where.OR;
-    } else {
-      where.OR = [roleSearch, skillSearch];
-    }
-  }
-
-  return await prisma.userProfile.findMany({
-    where,
-    select: {
-      id: true,
-      email: true,
-      displayName: true,
-      legalName: true,
-      firstName: true,
-      lastName: true,
-      avatarUrl: true,
-      bio: true,
-      experience: true,
-      skills: true,
-      genres: true,
-      openToCollaborate: true,
-      tier: true,
-      createdAt: true,
-    },
-    orderBy: { createdAt: "desc" },
+  const where = buildCollaboratorConditions({
+    ids,
+    excludeUserId,
+    openFilter,
+    name,
+    skills,
+    genres,
+    role,
+    verified,
+    activeWithinDays,
   });
+  // A rating filter means nothing while ratings are hidden, so it is ignored then.
+  const ratingFilter =
+    minRating !== undefined && showRatings ? Prisma.sql`WHERE "averageRating" >= ${minRating}` : Prisma.empty;
+  const pageClause = paginated ? Prisma.sql`LIMIT ${pageSize} OFFSET ${(pageNumber - 1) * pageSize}` : Prisma.empty;
+
+  const matched = Prisma.sql`
+    WITH matched AS (
+      SELECT
+        u.id,
+        u."createdAt",
+        u."lastActiveAt",
+        (SELECT AVG(e.rating)::float FROM "Endorsement" e
+          WHERE ${VISIBLE_ENDORSEMENT} AND e.type = 'TESTIMONIAL' AND e.rating IS NOT NULL) AS "averageRating",
+        (SELECT COUNT(*)::int FROM "Endorsement" e
+          WHERE ${VISIBLE_ENDORSEMENT} AND e.type = 'TESTIMONIAL') AS "testimonialCount",
+        (SELECT COUNT(*)::int FROM "Endorsement" e WHERE ${VISIBLE_ENDORSEMENT}) AS "endorsementCount",
+        (SELECT COUNT(*)::int FROM "Project" p
+          WHERE p.status = 'COMPLETED' AND p."isDeleted" = false
+            AND (p."ownerId" = u.id OR EXISTS (
+              SELECT 1 FROM "ProjectCollaborator" pc
+              WHERE pc."projectId" = p.id AND pc."userId" = u.id AND pc."inviteStatus" = 'ACCEPTED'
+            ))) AS "projectCount"
+      FROM "UserProfile" u
+      WHERE ${where}
+    )
+  `;
+
+  const rows = await prisma.$queryRaw`
+    ${matched}
+    SELECT *, COUNT(*) OVER()::int AS "total"
+    FROM matched
+    ${ratingFilter}
+    ORDER BY ${SORT_ORDER[appliedSort]}
+    ${pageClause}
+  `;
+
+  if (rows.length === 0) {
+    if (!paginated || pageNumber === 1) return emptyResult();
+    // Past the last page: still report the total.
+    const [{ total }] = await prisma.$queryRaw`${matched} SELECT COUNT(*)::int AS total FROM matched ${ratingFilter}`;
+    return {
+      collaborators: [],
+      meta: { total, page: pageNumber, limit: pageSize, totalPages: Math.ceil(total / pageSize), sort: appliedSort },
+    };
+  }
+
+  const profiles = await prisma.userProfile.findMany({
+    where: { id: { in: rows.map((row) => row.id) } },
+    select: CARD_SELECT,
+  });
+  const profileById = new Map(profiles.map((profile) => [profile.id, profile]));
+  const settings = {
+    showCollaboratorRatings: showRatings,
+    showCollaboratorReviews: marketplaceSettings.showCollaboratorReviews,
+  };
+
+  const collaborators = rows
+    .filter((row) => profileById.has(row.id))
+    .map((row) => ({
+      ...withCardDisplayName(profileById.get(row.id)),
+      lastActiveAt: toActivityDay(row.lastActiveAt),
+      ...visibleCardStats(row, settings),
+    }));
+
+  if (!paginated) return collaborators;
+
+  const total = rows[0].total;
+  return {
+    collaborators,
+    meta: { total, page: pageNumber, limit: pageSize, totalPages: Math.ceil(total / pageSize), sort: appliedSort },
+  };
 };
 
 /**
@@ -158,17 +267,23 @@ const listCollaborators = async (filters = {}) => {
  * collaboration history, and endorsements.
  */
 const getCollaboratorDetails = async (userId) => {
+  // Decides whether review text, star ratings and the endorsement count are shown.
+  const marketplaceSettings = await getPlatformMarketplaceSettings();
+
   const profile = await prisma.userProfile.findUnique({
     where: { id: userId },
     select: {
       id: true,
-      email: true,
       displayName: true,
       legalName: true,
       firstName: true,
       lastName: true,
       avatarUrl: true,
       bio: true,
+      role: true,
+      primaryRoles: true,
+      specializations: true,
+      identityVerified: true,
       experience: true,
       skills: true,
       genres: true,
@@ -299,7 +414,7 @@ const getCollaboratorDetails = async (userId) => {
   });
 
   return {
-    ...profile,
+    ...withCardDisplayName(profile),
     portfolio,
     history,
     endorsements: endorsements.map((e) => ({

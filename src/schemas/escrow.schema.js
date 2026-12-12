@@ -1,4 +1,17 @@
 const { z } = require("zod");
+const { MIN_ESCROW_AMOUNT, REVIEW_PERIOD_DAYS } = require("../helpers/escrowTerms");
+const { isFundingDeadlineOnOrAfterToday } = require("../helpers/fundingDeadline");
+
+// The day the owner plans to fund by: an ISO date or date-time, today (WAT) or later.
+const fundingDeadlineField = z
+  .union([z.iso.datetime({ offset: true }), z.iso.date()], {
+    error: "fundingDeadline must be an ISO 8601 date (2027-01-20) or date-time",
+  })
+  .refine((value) => isFundingDeadlineOnOrAfterToday(value), {
+    error: "fundingDeadline can't be in the past",
+  });
+
+const minEscrowMessage = `Minimum escrow amount is ₦${MIN_ESCROW_AMOUNT.toLocaleString("en-NG")}`;
 
 /**
  * Schema for configuring a new escrow on a project.
@@ -9,17 +22,18 @@ const { z } = require("zod");
 const configureEscrowSchema = z.object({
   totalAmount: z
     .number({ required_error: "Total escrow amount is required" })
-    .min(1000, "Minimum escrow amount is ₦1,000"),
+    .min(MIN_ESCROW_AMOUNT, minEscrowMessage),
   agreementId: z
     .string({ required_error: "Agreement ID is required" })
     .min(1, "Agreement ID is required"),
   reviewPeriodDays: z
     .number()
     .int()
-    .min(1, "Review period must be at least 1 day")
-    .max(30, "Review period cannot exceed 30 days")
+    .min(REVIEW_PERIOD_DAYS.min, `Review period must be at least ${REVIEW_PERIOD_DAYS.min} day`)
+    .max(REVIEW_PERIOD_DAYS.max, `Review period cannot exceed ${REVIEW_PERIOD_DAYS.max} days`)
     .optional()
-    .default(7),
+    .default(REVIEW_PERIOD_DAYS.default),
+  fundingDeadline: fundingDeadlineField.optional(),
   milestones: z
     .array(
       z.object({
@@ -44,16 +58,18 @@ const configureEscrowSchema = z.object({
 
 /**
  * Schema for editing escrow terms before funding. Milestones and totalAmount
- * replace the existing terms wholesale; reviewPeriodDays and agreementId keep
- * their current values when omitted.
+ * replace the existing terms wholesale; reviewPeriodDays, agreementId and
+ * fundingDeadline keep their current values when omitted.
  */
 const updateEscrowSchema = configureEscrowSchema.extend({
   agreementId: z.string().min(1, "Agreement ID cannot be empty").optional(),
+  // Omit to keep the current deadline, null to remove it.
+  fundingDeadline: fundingDeadlineField.nullable().optional(),
   reviewPeriodDays: z
     .number()
     .int()
-    .min(1, "Review period must be at least 1 day")
-    .max(30, "Review period cannot exceed 30 days")
+    .min(REVIEW_PERIOD_DAYS.min, `Review period must be at least ${REVIEW_PERIOD_DAYS.min} day`)
+    .max(REVIEW_PERIOD_DAYS.max, `Review period cannot exceed ${REVIEW_PERIOD_DAYS.max} days`)
     .optional(),
 });
 
@@ -77,6 +93,19 @@ const submitMilestoneSchema = z.object({
     documents: z.array(z.string()).optional().default([]),
     comment: z.string().optional().default(""),
   }),
+});
+
+/**
+ * Schema for moving a funded milestone's due date. Must be in the future.
+ */
+const updateMilestoneDueDateSchema = z.object({
+  dueDate: z
+    .union([z.iso.datetime({ offset: true }), z.iso.date()], {
+      error: "dueDate must be an ISO 8601 date (2027-01-20) or date-time",
+    })
+    .refine((value) => new Date(value).getTime() > Date.now(), {
+      error: "dueDate must be in the future",
+    }),
 });
 
 /**
@@ -105,6 +134,7 @@ module.exports = {
   updateEscrowSchema,
   approveEscrowSchema,
   submitMilestoneSchema,
+  updateMilestoneDueDateSchema,
   disputeMilestoneSchema,
   resolveDisputeSchema,
 };

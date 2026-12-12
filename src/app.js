@@ -19,6 +19,7 @@ const paymentRoutes = require("./modules/payments/routes/payment.route");
 const escrowRoutes = require("./modules/escrow/routes/escrow.route");
 const { initEscrowAutoRelease } = require("./jobs/escrowAutoRelease");
 const { initProjectDeadlineReminders } = require("./jobs/projectDeadlines");
+const { initEscrowFundingDeadlineReminders } = require("./jobs/escrowFundingDeadlines");
 const subscriptionRoutes = require("./modules/subscriptions/routes/subscription.route");
 const notificationSettingRoutes = require("./modules/notifications/routes/notificationSetting.route");
 const adminAuthRoutes = require("./modules/admin/routes/adminAuth.route");
@@ -39,6 +40,7 @@ const adminSettingsRoutes = require("./modules/admin/routes/adminSettings.route"
 const adminFeedbackRoutes = require("./modules/admin/routes/adminFeedback.route");
 const feedbackRoutes = require("./modules/feedback/routes/feedback.route");
 const featureRequestRoutes = require("./modules/feedback/routes/featureRequest.route");
+const configRoutes = require("./modules/config/routes/config.route");
 const path = require("path");
 const app = express();
 app.use(express.static(path.join(__dirname, "../public")));
@@ -81,6 +83,7 @@ app.use("/api/v1/projects", escrowRoutes);
 app.use("/api/v1/subscriptions", subscriptionRoutes);
 app.use("/api/v1/feedback", feedbackRoutes);
 app.use("/api/v1/feature-requests", featureRequestRoutes);
+app.use("/api/v1/config", configRoutes);
 app.use("/api/v1/admin/auth", adminAuthRoutes);
 app.use("/api/v1/admin/users", adminUsersRoutes);
 app.use("/api/v1/admin/permissions", adminPermissionsRoutes);
@@ -125,6 +128,7 @@ initEscrowAutoRelease();
 
 // Initialize project deadline reminder scheduler
 initProjectDeadlineReminders();
+initEscrowFundingDeadlineReminders();
 
 const PORT = process.env.PORT || 5050;
 server.listen(PORT, () => {

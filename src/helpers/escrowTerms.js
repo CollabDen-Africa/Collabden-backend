@@ -4,6 +4,13 @@
  */
 
 const MIN_ESCROW_AMOUNT = 1000;
+const ESCROW_CURRENCY = "NGN";
+// Milestones whose due date the owner may still move after funding. Once work is
+// submitted, the review deadline and auto-release take over.
+const DUE_DATE_EDITABLE_MILESTONE_STATUSES = ["PENDING", "IN_PROGRESS"];
+
+// Days the owner has to review a submitted milestone before it is auto-released.
+const REVIEW_PERIOD_DAYS = { min: 1, max: 30, default: 7 };
 
 /**
  * Each collaborator on a milestone receives the FULL milestone amount.
@@ -76,6 +83,9 @@ const planCollaboratorRemoval = (milestones, userId) => {
 
 module.exports = {
   MIN_ESCROW_AMOUNT,
+  ESCROW_CURRENCY,
+  REVIEW_PERIOD_DAYS,
+  DUE_DATE_EDITABLE_MILESTONE_STATUSES,
   calculateEffectiveTotalCost,
   buildEscrowTerms,
   planCollaboratorRemoval,

@@ -70,6 +70,7 @@ These start with the server (src/jobs/) and need no extra setup:
 | --- | --- | --- |
 | Escrow auto-release (`escrowAutoRelease.js`) | Hourly, first run 30s after start | Releases milestone payments whose review deadline passed without the owner acting. |
 | Project deadlines (`projectDeadlines.js`) | Hourly, first run 45s after start | Notifies the owner and active collaborators when an active project's deadline is 3 days away or less, and again once it has passed (the owner is asked to extend it or complete the project). Each reminder is sent once per deadline; changing the deadline resets them. Deadlines are calendar days in Nigerian time (WAT). |
+| Escrow funding deadlines (`escrowFundingDeadlines.js`) | Hourly, first run 50s after start | Reminds the project owner when an unfunded escrow's funding deadline is 3 days away or less, and once after it has passed. The escrow stays open for funding either way. Each reminder is sent once per deadline; changing the deadline resets them. |
 | Data export (`exportQueue.js`) | On request | BullMQ worker that builds account data exports. Needs Redis. |
 
 # Authentication Routes

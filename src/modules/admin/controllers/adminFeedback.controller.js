@@ -4,8 +4,9 @@ const {
   adminFeedbackListQuerySchema,
   featureRequestListQuerySchema,
 } = require("../../../schemas/feedback.schema");
+const { sendValidationError } = require("../../../helpers/validationError");
 
-const validationFailed = (res, errors) => res.status(400).json({ message: "Validation failed", errors });
+const validationFailed = sendValidationError;
 
 const listFeedbackController = async (req, res) => {
   try {

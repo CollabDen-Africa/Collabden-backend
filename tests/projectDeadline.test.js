@@ -56,3 +56,17 @@ test("reminder wording", () => {
   assert.equal(describeDueIn(3), "in 3 days");
   assert.equal(formatDeadlineDate("2026-12-09T23:30:00Z"), "10 Dec 2026");
 });
+
+const { assertValidProjectDates } = require("../src/helpers/projectDeadline");
+
+test("project dates: end must be after start, either may be missing", () => {
+  assert.doesNotThrow(() => assertValidProjectDates("2026-01-01", "2026-02-01"));
+  assert.doesNotThrow(() => assertValidProjectDates(new Date("2026-01-01"), null));
+  assert.doesNotThrow(() => assertValidProjectDates(null, "2026-02-01"));
+  assert.doesNotThrow(() => assertValidProjectDates(undefined, undefined));
+  for (const [start, end] of [["2026-02-01", "2026-01-01"], ["2026-02-01", "2026-02-01"]]) {
+    assert.throws(() => assertValidProjectDates(start, end), (e) => e.status === 400 && /after the start date/.test(e.message));
+  }
+  assert.throws(() => assertValidProjectDates(new Date("nope"), null), (e) => e.status === 400 && /start date/.test(e.message));
+  assert.throws(() => assertValidProjectDates("2026-01-01", new Date("nope")), (e) => e.status === 400 && /end date/.test(e.message));
+});
