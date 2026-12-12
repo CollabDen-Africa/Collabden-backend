@@ -1,6 +1,7 @@
 const EVENT_TYPES = require("../eventTypes");
 const { createNotification } = require("../../modules/notifications/services/notification.service");
 const { sendToUser } = require("../../config/websocket");
+const { formatDeadlineDate, describeDueIn } = require("../../helpers/projectDeadline");
 
 /**
  * Register all escrow-related event listeners on the Redis subscriber.
@@ -20,6 +21,9 @@ const registerEscrowListeners = (subscriberClient) => {
     EVENT_TYPES.ESCROW_APPROVAL_REMINDER,
     EVENT_TYPES.ESCROW_TERMS_UPDATED,
     EVENT_TYPES.ESCROW_COLLABORATOR_REMOVED,
+    EVENT_TYPES.MILESTONE_DUE_DATE_CHANGED,
+    EVENT_TYPES.ESCROW_FUNDING_DEADLINE_APPROACHING,
+    EVENT_TYPES.ESCROW_FUNDING_DEADLINE_PASSED,
     (err) => {
       if (err) {
         console.error("[Subscriber] Failed to subscribe to escrow events:", err.message);
@@ -74,6 +78,18 @@ const registerEscrowListeners = (subscriberClient) => {
 
         case EVENT_TYPES.ESCROW_COLLABORATOR_REMOVED:
           await handleEscrowCollaboratorRemoved(payload);
+          break;
+
+        case EVENT_TYPES.MILESTONE_DUE_DATE_CHANGED:
+          await handleMilestoneDueDateChanged(payload);
+          break;
+
+        case EVENT_TYPES.ESCROW_FUNDING_DEADLINE_APPROACHING:
+          await handleEscrowFundingDeadlineApproaching(payload);
+          break;
+
+        case EVENT_TYPES.ESCROW_FUNDING_DEADLINE_PASSED:
+          await handleEscrowFundingDeadlinePassed(payload);
           break;
       }
     } catch (error) {
@@ -298,6 +314,62 @@ const handleEscrowCollaboratorRemoved = async ({ projectId, projectName, collabo
 
   sendToUser(collaboratorId, { type: "NOTIFICATION", data: notification });
   sendToUser(collaboratorId, { type: "ESCROW_COLLABORATOR_REMOVED", data: { projectId, projectName } });
+};
+
+/**
+ * Handle MILESTONE_DUE_DATE_CHANGED:
+ * - Tell each collaborator on the milestone its new due date.
+ */
+const handleMilestoneDueDateChanged = async ({ projectId, projectName, milestoneId, milestoneTitle, collaboratorIds = [], dueDate }) => {
+  console.log(`[Listener] Processing MILESTONE_DUE_DATE_CHANGED for milestone ${milestoneId}`);
+
+  for (const collaboratorId of new Set(collaboratorIds)) {
+    const notification = await createNotification({
+      userId: collaboratorId,
+      title: "Milestone Due Date Changed",
+      message: `The milestone "${milestoneTitle}" in "${projectName}" is now due ${formatDeadlineDate(dueDate)}.`,
+      type: "MILESTONE_DUE_DATE_CHANGED",
+      link: `/projects/${projectId}/escrow`,
+    });
+
+    sendToUser(collaboratorId, { type: "NOTIFICATION", data: notification });
+  }
+};
+
+/**
+ * Handle ESCROW_FUNDING_DEADLINE_APPROACHING:
+ * - Remind the project owner the escrow is due to be funded soon.
+ */
+const handleEscrowFundingDeadlineApproaching = async ({ projectId, projectName, ownerId, totalAmount, fundingDeadline, daysLeft }) => {
+  console.log(`[Listener] Processing ESCROW_FUNDING_DEADLINE_APPROACHING for project ${projectId}`);
+
+  const notification = await createNotification({
+    userId: ownerId,
+    title: "Escrow Funding Due Soon",
+    message: `The escrow for "${projectName}" (₦${Number(totalAmount).toLocaleString()}) is due to be funded ${describeDueIn(daysLeft)} (${formatDeadlineDate(fundingDeadline)}).`,
+    type: "ESCROW_FUNDING_DEADLINE_APPROACHING",
+    link: `/projects/${projectId}/escrow`,
+  });
+
+  sendToUser(ownerId, { type: "NOTIFICATION", data: notification });
+};
+
+/**
+ * Handle ESCROW_FUNDING_DEADLINE_PASSED:
+ * - Tell the project owner the funding deadline passed. The escrow stays open.
+ */
+const handleEscrowFundingDeadlinePassed = async ({ projectId, projectName, ownerId, fundingDeadline }) => {
+  console.log(`[Listener] Processing ESCROW_FUNDING_DEADLINE_PASSED for project ${projectId}`);
+
+  const notification = await createNotification({
+    userId: ownerId,
+    title: "Escrow Funding Deadline Passed",
+    message: `The funding deadline for "${projectName}" passed on ${formatDeadlineDate(fundingDeadline)} and the escrow isn't funded yet. Fund it or set a new deadline.`,
+    type: "ESCROW_FUNDING_DEADLINE_PASSED",
+    link: `/projects/${projectId}/escrow`,
+  });
+
+  sendToUser(ownerId, { type: "NOTIFICATION", data: notification });
 };
 
 module.exports = { registerEscrowListeners };

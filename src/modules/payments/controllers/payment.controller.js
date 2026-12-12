@@ -6,6 +6,7 @@ const {
   transactionHistoryQuerySchema,
   earningsQuerySchema,
 } = require("../../../schemas/payment.schema");
+const { sendValidationError, zodIssueMessages } = require("../../../helpers/validationError");
 
 // ─── Wallet ─────────────────────────────────────────────────────────────────
 
@@ -22,10 +23,7 @@ const getTransactions = async (req, res) => {
   try {
     const parsed = transactionHistoryQuerySchema.safeParse(req.query);
     if (!parsed.success) {
-      return res.status(400).json({
-        message: "Validation failed",
-        errors: parsed.error.issues.map((issue) => issue.message),
-      });
+      return sendValidationError(res, zodIssueMessages(parsed.error));
     }
 
     const { type, status, ...filters } = parsed.data;
@@ -44,10 +42,7 @@ const getEarnings = async (req, res) => {
   try {
     const parsed = earningsQuerySchema.safeParse(req.query);
     if (!parsed.success) {
-      return res.status(400).json({
-        message: "Validation failed",
-        errors: parsed.error.issues.map((issue) => issue.message),
-      });
+      return sendValidationError(res, zodIssueMessages(parsed.error));
     }
 
     const overview = await earningsService.getEarningsOverview(req.user.id, parsed.data.months);

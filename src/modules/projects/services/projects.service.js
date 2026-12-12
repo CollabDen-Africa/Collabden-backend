@@ -17,7 +17,15 @@ const {
 const { resolveMessageVoiceUrls } = require("../../messaging/services/voiceUpload.service");
 const { resolveMessageAttachmentUrls } = require("./projectMessageAttachments.service");
 const { visibleActivityWhere } = require("./projectActivity.service");
-const { withDeadline } = require("../../../helpers/projectDeadline");
+const {
+  withDeadline,
+  assertValidProjectDates,
+  formatDeadlineDate,
+} = require("../../../helpers/projectDeadline");
+const { withCardDisplayName } = require("../../../helpers/collaboratorCard");
+const { buildMarketplaceConditions, buildMarketplaceOrderBy } = require("../../../helpers/marketplaceFilters");
+const { escapeLikePattern, containsInsensitive } = require("../../../helpers/likePattern");
+const { Prisma } = require("@prisma/client");
 const {
   COMPLETED_PROJECT_STATUS,
   getEscrowCompletionBlocker,
@@ -845,10 +853,44 @@ const deadlineChanged = (currentEndDate, nextEndDate) => {
   return current !== next;
 };
 
+/**
+ * Log a deadline change on the project and tell its active collaborators.
+ * The owner made the change, so they aren't notified.
+ */
+const recordDeadlineChange = async ({ projectId, projectName, ownerId, collaboratorIds, previousEndDate, endDate }) => {
+  await prisma.activityLog.create({
+    data: {
+      projectId,
+      action: "DEADLINE_CHANGED",
+      details: endDate
+        ? `Project deadline set to ${formatDeadlineDate(endDate)}.`
+        : "Project deadline removed.",
+    },
+  });
+
+  await publishEvent(EVENT_TYPES.PROJECT_DEADLINE_CHANGED, {
+    projectId,
+    projectName,
+    ownerId,
+    collaboratorIds: collaboratorIds.filter((id) => id !== ownerId),
+    previousEndDate,
+    endDate,
+  });
+};
+
 const updateProjectService = async (projectId, userId, updateData) => {
   const project = await prisma.project.findUnique({
     where: { id: projectId },
-    select: { ownerId: true, isDeleted: true, metadata: true, status: true, endDate: true },
+    select: {
+      ownerId: true,
+      name: true,
+      isDeleted: true,
+      metadata: true,
+      status: true,
+      startDate: true,
+      endDate: true,
+      collaborators: { where: { isActive: true }, select: { userId: true } },
+    },
   });
 
   if (!project || project.isDeleted) {
@@ -862,6 +904,13 @@ const updateProjectService = async (projectId, userId, updateData) => {
   if (updateData.openToCollaborators === true) {
     assertProjectNotCompleted(project, "It can't be reopened to collaborators.");
   }
+
+  // Dates as they will be after this update.
+  assertValidProjectDates(
+    updateData.startDate !== undefined ? updateData.startDate : project.startDate,
+    updateData.endDate !== undefined ? updateData.endDate : project.endDate
+  );
+  const endDateChanged = deadlineChanged(project.endDate, updateData.endDate);
 
   // If being opened to collaborators for the first time (or re-opened), enforce rules
   if (updateData.openToCollaborators === true) {
@@ -909,17 +958,12 @@ const updateProjectService = async (projectId, userId, updateData) => {
     }
 
     // Deadline rule
-    const endDate = updateData.endDate;
-    const startDate = updateData.startDate || project.startDate;
-    if (marketplaceSettings.requireProjectDeadline) {
-      if (!endDate) {
-        throw new Error(
-          "A project deadline (end date) is required for marketplace listings."
-        );
-      }
-      if (new Date(endDate) <= new Date(startDate)) {
-        throw new Error("Project end date must be after the start date.");
-      }
+    // (start/end order is checked for every update above)
+    const endDate = updateData.endDate !== undefined ? updateData.endDate : project.endDate;
+    if (marketplaceSettings.requireProjectDeadline && !endDate) {
+      throw new Error(
+        "A project deadline (end date) is required for marketplace listings."
+      );
     }
 
     // Pricing model rules
@@ -974,7 +1018,7 @@ const updateProjectService = async (projectId, userId, updateData) => {
         ? (updateData.pricingType || null)
         : undefined,
       // A new deadline gets its own reminders.
-      ...(deadlineChanged(project.endDate, updateData.endDate)
+      ...(endDateChanged
         ? { deadlineReminderSentAt: null, deadlinePassedNotifiedAt: null }
         : {}),
     },
@@ -985,6 +1029,17 @@ const updateProjectService = async (projectId, userId, updateData) => {
     userId,
     updateData,
   });
+
+  if (endDateChanged) {
+    await recordDeadlineChange({
+      projectId,
+      projectName: updatedProject.name,
+      ownerId: project.ownerId,
+      collaboratorIds: project.collaborators.map((c) => c.userId),
+      previousEndDate: project.endDate,
+      endDate: updatedProject.endDate,
+    });
+  }
 
   return withDeadline(updatedProject);
 };
@@ -1280,17 +1335,60 @@ const getProjectMetadataService = async (projectId) => {
   };
 };
 
+/**
+ * IDs of marketplace-visible projects matching the text filters, which need SQL:
+ * case-insensitive keyword matching inside the required roles and skills arrays,
+ * and a search across name, description, genre, required skills and roles, and
+ * the owner's name. Returns null when no text filter is set.
+ */
+const findMarketplaceTextMatches = async ({ role, skills, search }) => {
+  if (!role && !skills && !search) return null;
+
+  const conditions = [
+    Prisma.sql`p."isDeleted" = false AND p.visibility = 'PUBLIC' AND p."openToCollaborators" = true`,
+  ];
+  const keywordPatterns = (terms) => terms.map((term) => `%${escapeLikePattern(term)}%`);
+
+  if (role) {
+    conditions.push(
+      Prisma.sql`EXISTS (SELECT 1 FROM unnest(p."requiredRoles") AS r WHERE r ILIKE ANY(${keywordPatterns(role)}::text[]))`
+    );
+  }
+  if (skills) {
+    conditions.push(
+      Prisma.sql`EXISTS (SELECT 1 FROM unnest(p."requiredSkills") AS k WHERE k ILIKE ANY(${keywordPatterns(skills)}::text[]))`
+    );
+  }
+  if (search) {
+    const pattern = `%${escapeLikePattern(search)}%`;
+    conditions.push(Prisma.sql`(
+      p.name ILIKE ${pattern} OR p.description ILIKE ${pattern} OR p.genre ILIKE ${pattern}
+      OR EXISTS (SELECT 1 FROM unnest(p."requiredSkills" || p."requiredRoles") AS t WHERE t ILIKE ${pattern})
+      OR o."displayName" ILIKE ${pattern} OR o."firstName" ILIKE ${pattern} OR o."lastName" ILIKE ${pattern}
+    )`);
+  }
+
+  const rows = await prisma.$queryRaw`
+    SELECT p.id FROM "Project" p
+    JOIN "UserProfile" o ON o.id = p."ownerId"
+    WHERE ${Prisma.join(conditions, " AND ")}
+  `;
+  return rows.map((row) => row.id);
+};
+
+/**
+ * Public projects open to collaboration, with filters, search, sorting and pages.
+ *
+ * @param {string} userId
+ * @param {object} filters - parsed marketplaceQuerySchema
+ */
 const getMarketplaceProjectsService = async (userId, filters = {}) => {
   const {
     page = 1,
     genre,
     role,
-    requirements,
     skills,
     search,
-    location,
-    startDate,
-    endDate,
     sortBy = "createdAt",
     sortOrder = "desc",
   } = filters;
@@ -1309,35 +1407,21 @@ const getMarketplaceProjectsService = async (userId, filters = {}) => {
     throw new Error("Search is currently disabled on the marketplace.");
   }
 
-  const skillsQuery = requirements || skills;
-  if (skillsQuery && !marketplaceSettings.enableSkillBasedSearch) {
+  if (skills && !marketplaceSettings.enableSkillBasedSearch) {
     throw new Error(
       "Skill-based search is currently disabled by administrator."
     );
   }
-
-  if (location && !marketplaceSettings.enableLocationBasedSearch) {
-    throw new Error(
-      "Location-based search is currently disabled by administrator."
-    );
-  }
   // ───────────────────────────────────────────────────────────────────────────
 
-  const limit =
-    filters.limit !== undefined
-      ? filters.limit
-      : marketplaceSettings.searchResultsPerPage || 20;
-
-  const skip =
-    (Math.max(1, parseInt(page) || 1) - 1) *
-    Math.min(100, Math.max(1, parseInt(limit) || 20));
-  const take = Math.min(100, Math.max(1, parseInt(limit) || 20));
+  const take = Math.min(100, filters.limit || marketplaceSettings.searchResultsPerPage || 20);
+  const skip = (page - 1) * take;
 
   const where = {
     isDeleted: false,
     visibility: "PUBLIC",
     openToCollaborators: true,
-    AND: [],
+    AND: buildMarketplaceConditions(filters),
   };
 
   // Exclude pending/rejected listings when listing approval is required
@@ -1353,39 +1437,13 @@ const getMarketplaceProjectsService = async (userId, filters = {}) => {
   }
 
   if (genre) {
-    where.genre = { contains: genre, mode: "insensitive" };
+    where.genre = containsInsensitive(genre);
   }
 
-  if (role) {
-    where.requiredRoles = { has: role };
+  const textMatchIds = await findMarketplaceTextMatches({ role, skills, search });
+  if (textMatchIds) {
+    where.AND.push({ id: { in: textMatchIds } });
   }
-
-  if (skillsQuery) {
-    where.requiredSkills = { has: skillsQuery };
-  }
-
-  if (search) {
-    where.AND.push({
-      OR: [
-        { name: { contains: search, mode: "insensitive" } },
-        { description: { contains: search, mode: "insensitive" } },
-      ],
-    });
-  }
-
-  if (startDate) {
-    where.startDate = { gte: new Date(startDate) };
-  }
-
-  if (endDate) {
-    where.endDate = { lte: new Date(endDate) };
-  }
-
-  const allowedSortFields = ["createdAt", "updatedAt", "name", "startDate"];
-  const validSortBy = allowedSortFields.includes(sortBy) ? sortBy : "createdAt";
-  const validSortOrder = ["asc", "desc"].includes(sortOrder.toLowerCase())
-    ? sortOrder.toLowerCase()
-    : "desc";
 
   const total = await prisma.project.count({ where });
 
@@ -1396,7 +1454,8 @@ const getMarketplaceProjectsService = async (userId, filters = {}) => {
         select: {
           id: true,
           displayName: true,
-          email: true,
+          firstName: true,
+          lastName: true,
           avatarUrl: true,
           tier: true,
           identityVerified: true,
@@ -1415,13 +1474,13 @@ const getMarketplaceProjectsService = async (userId, filters = {}) => {
         },
       },
     },
-    orderBy: { [validSortBy]: validSortOrder },
+    orderBy: buildMarketplaceOrderBy(sortBy, sortOrder),
     skip,
     take,
   });
 
   return {
-    projects: projects.map((p) => withDeadline(p)),
+    projects: projects.map((p) => withDeadline({ ...p, owner: withCardDisplayName(p.owner) })),
     meta: {
       total,
       page: parseInt(page),
@@ -1439,7 +1498,8 @@ const getMarketplaceProjectSummaryService = async (projectId) => {
         select: {
           id: true,
           displayName: true,
-          email: true,
+          firstName: true,
+          lastName: true,
           avatarUrl: true,
           tier: true,
           identityVerified: true,
@@ -1457,7 +1517,7 @@ const getMarketplaceProjectSummaryService = async (projectId) => {
     throw new Error("Project summary not found, is private, or not open to collaborators.");
   }
 
-  return withDeadline(project);
+  return withDeadline({ ...project, owner: withCardDisplayName(project.owner) });
 };
 
 const reportProjectService = async (projectId, reporterId, reportData) => {

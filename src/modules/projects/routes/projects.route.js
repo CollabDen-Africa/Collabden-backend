@@ -1085,61 +1085,107 @@ router.get("/", getProjects);
  *       Each project includes a computed `deadline` object (see the ProjectDeadline schema).
  *       Active projects also get "deadline approaching" (3 days before) and "deadline passed"
  *       notifications; changing endDate resets them.
+ *       Owners are returned without email; `owner.displayName` is always set.
+ *       Unknown query parameters are ignored. Date-only values are whole days in Nigerian time (WAT).
  *     tags: [Projects]
  *     security:
  *       - bearerAuth: []
  *     parameters:
  *       - in: query
+ *         name: search
+ *         schema:
+ *           type: string
+ *         description: |
+ *           Case-insensitive, partial. Matches the project name, description, genre, required skills,
+ *           required roles, and the owner's display, first or last name.
+ *       - in: query
  *         name: genre
  *         schema:
  *           type: string
- *         description: Filter by genre
+ *         description: Genre contains this text (case-insensitive)
  *       - in: query
  *         name: role
  *         schema:
  *           type: string
- *         description: Filter by required collaborator role
+ *         description: Comma-separated roles, any of them. Case-insensitive keyword match on required roles ("vocal" finds "Lead Vocalist").
  *       - in: query
- *         name: requirements
+ *         name: skills
  *         schema:
  *           type: string
- *         description: Filter by required skills
+ *         description: Comma-separated skills, any of them. Case-insensitive keyword match on required skills. `requirements` is accepted as the older name.
  *       - in: query
- *         name: search
+ *         name: pricingType
  *         schema:
  *           type: string
- *         description: Search by project name or description
+ *         description: Comma-separated, any of fixed, hourly, volunteer (case-insensitive)
+ *       - in: query
+ *         name: minBudget
+ *         schema:
+ *           type: number
+ *           minimum: 0
+ *         description: Budget at least this (NGN). Projects without a budget are left out.
+ *       - in: query
+ *         name: maxBudget
+ *         schema:
+ *           type: number
+ *           minimum: 0
+ *         description: Budget at most this (NGN). Projects without a budget are left out.
  *       - in: query
  *         name: startDate
  *         schema:
  *           type: string
- *         description: Filter projects starting on or after this date (ISO date)
+ *         description: Projects starting on or after this date (ISO date or date-time)
  *       - in: query
- *         name: endDate
+ *         name: deadlineBefore
  *         schema:
  *           type: string
- *         description: Filter projects ending on or before this date (ISO date)
+ *         description: Projects whose deadline (endDate) is on or before this day. Projects without a deadline are left out. `endDate` is accepted as the older name.
  *       - in: query
  *         name: sortBy
  *         schema:
  *           type: string
- *         description: Sort field
+ *           enum: [createdAt, updatedAt, name, startDate, endDate, budget]
+ *           default: createdAt
+ *         description: "`budget` = budget amount, `endDate` = deadline. Projects without a budget or deadline sort last either way."
  *       - in: query
  *         name: sortOrder
  *         schema:
  *           type: string
- *         description: Sort direction
+ *           enum: [asc, desc]
+ *           default: desc
  *       - in: query
  *         name: page
  *         schema:
  *           type: integer
+ *           minimum: 1
  *       - in: query
  *         name: limit
  *         schema:
  *           type: integer
+ *           minimum: 1
+ *           maximum: 100
+ *         description: Defaults to the admin's results-per-page setting
  *     responses:
  *       200:
  *         description: List of marketplace projects retrieved successfully
+ *         content:
+ *           application/json:
+ *             example:
+ *               projects:
+ *                 - id: "prj_1"
+ *                   name: "Lagos Nights EP"
+ *                   genre: "Afrobeats"
+ *                   budget: "250000"
+ *                   pricingType: "fixed"
+ *                   requiredRoles: ["Vocalist"]
+ *                   requiredSkills: ["Songwriting"]
+ *                   endDate: "2027-02-28T00:00:00.000Z"
+ *                   owner: { id: "u1", displayName: "Demo Keys", firstName: "Ada", lastName: "Obi", avatarUrl: null, tier: "BASIC", identityVerified: true }
+ *                   _count: { collaborators: 2, applications: 5 }
+ *                   deadline: { state: "ON_TRACK", daysLeft: 78, dueDate: "2027-02-28T00:00:00.000Z" }
+ *               meta: { total: 1, page: 1, limit: 20, totalPages: 1 }
+ *       400:
+ *         description: Invalid query (unknown sortBy or pricingType, bad dates or amounts, minBudget above maxBudget, too many terms)
  */
 router.get("/marketplace", getMarketplace);
 
@@ -1568,6 +1614,11 @@ router.post("/:id/invitations/respond", respondToInvite);
  * /api/v1/projects/{id}:
  *   put:
  *     summary: Update project details
+ *     description: |
+ *       Owner only. The end date must be after the start date on every update, comparing against
+ *       the stored value of whichever date isn't sent. Send `endDate: null` to remove the deadline.
+ *       Changing `endDate` resets the deadline reminders, adds a `DEADLINE_CHANGED` entry to the
+ *       project activity, and sends active collaborators a `PROJECT_DEADLINE_CHANGED` notification.
  *     tags: [Projects]
  *     security:
  *       - bearerAuth: []
@@ -1629,6 +1680,8 @@ router.post("/:id/invitations/respond", respondToInvite);
  *     responses:
  *       200:
  *         description: Project updated successfully
+ *       400:
+ *         description: Invalid start or end date, or end date not after the start date
  *       403:
  *         description: Only the owner can update project settings
  *       404:

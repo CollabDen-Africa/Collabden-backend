@@ -11,6 +11,7 @@ const {
   getPendingActions: getActions
 } = require("../services/dashboard.service");
 const { dashboardSearchQuerySchema } = require("../../../schemas/dashboard.schema");
+const { sendValidationError, zodIssueMessages } = require("../../../helpers/validationError");
 
 // Legacy monolithic user dashboard
 const getDashboardData = async (req, res) => {
@@ -66,10 +67,7 @@ const searchDashboardHandler = async (req, res) => {
 
     const result = dashboardSearchQuerySchema.safeParse(req.query);
     if (!result.success) {
-      return res.status(400).json({
-        message: "Validation failed",
-        errors: result.error.issues.map((issue) => issue.message),
-      });
+      return sendValidationError(res, zodIssueMessages(result.error));
     }
 
     const data = await searchDashboard(userId, result.data);

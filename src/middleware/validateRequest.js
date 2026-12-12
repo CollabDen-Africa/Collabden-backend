@@ -1,14 +1,11 @@
+const { sendValidationError, zodIssueMessages } = require("../helpers/validationError");
+
 const validateRequest = (schema) => {
   return (req, res, next) => {
     const result = schema.safeParse(req.body);
 
     if (!result.success) {
-      const errors = result.error.issues.map((err) => err.message);
-
-      return res.status(400).json({
-        message: "Validation failed",
-        errors,
-      });
+      return sendValidationError(res, zodIssueMessages(result.error));
     }
 
     req.body = result.data;

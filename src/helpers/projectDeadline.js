@@ -78,7 +78,33 @@ const formatDeadlineDate = (endDate) =>
     timeZone: "Africa/Lagos",
   });
 
+const badRequest = (message) => {
+  const error = new Error(message);
+  error.status = 400;
+  return error;
+};
+
+const isInvalidDate = (value) => value instanceof Date && Number.isNaN(value.getTime());
+
+/**
+ * Check a project's start and end dates after an update is applied: either may
+ * come from the update or from the stored project. Throws a 400 error.
+ *
+ * @param {Date|string|null|undefined} startDate
+ * @param {Date|string|null|undefined} endDate - null/undefined means no deadline
+ */
+const assertValidProjectDates = (startDate, endDate) => {
+  const start = startDate ? new Date(startDate) : null;
+  const end = endDate ? new Date(endDate) : null;
+  if (isInvalidDate(start)) throw badRequest("Invalid project start date.");
+  if (isInvalidDate(end)) throw badRequest("Invalid project end date.");
+  if (start && end && end.getTime() <= start.getTime()) {
+    throw badRequest("Project end date must be after the start date.");
+  }
+};
+
 module.exports = {
+  assertValidProjectDates,
   DUE_SOON_DAYS,
   DEADLINE_STATES,
   DEADLINE_REMINDERS,

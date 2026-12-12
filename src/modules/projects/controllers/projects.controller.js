@@ -28,6 +28,9 @@ const {
   uploadProjectVoiceNote: uploadProjectVoiceNoteService,
 } = require("../services/projectVoiceUpload.service");
 const { clearProjectActivities: clearProjectActivitiesService } = require("../services/projectActivity.service");
+const { parseQuery } = require("../../../schemas/query.schema");
+const { marketplaceQuerySchema } = require("../../../schemas/project.schema");
+const { sendValidationError } = require("../../../helpers/validationError");
 const {
   createTask: createTaskService,
   listTasks: listTasksService,
@@ -561,20 +564,10 @@ const getProjectMetadata = async (req, res) => {
 
 const getMarketplace = async (req, res) => {
   try {
-    const userId = req.user.id;
-    const { page, limit, genre, role, requirements, search, startDate, endDate, sortBy, sortOrder } = req.query;
-    const data = await getMarketplaceProjectsService(userId, {
-      page,
-      limit,
-      genre,
-      role,
-      requirements,
-      search,
-      startDate,
-      endDate,
-      sortBy,
-      sortOrder,
-    });
+    const { data: filters, errors } = parseQuery(marketplaceQuerySchema, req.query);
+    if (errors) return sendValidationError(res, errors);
+
+    const data = await getMarketplaceProjectsService(req.user.id, filters);
     res.status(200).json(data);
   } catch (error) {
     res.status(500).json({ error: error.message });

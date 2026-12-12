@@ -9,9 +9,13 @@ const {
   planCollaboratorRemoval,
 } = require("../../../helpers/escrowTerms");
 const { assertProjectNotCompleted } = require("../../../helpers/projectCompletion");
+const { withFundingDeadline, getFundingDeadlineInfo } = require("../../../helpers/fundingDeadline");
 
 // Owners may nudge a collaborator about a pending approval at most once per window.
 const ESCROW_REMINDER_COOLDOWN_HOURS = 24;
+// Status reported for a project with no escrow yet. Not an EscrowStatus value:
+// no Escrow row exists in this state.
+const ESCROW_NOT_CONFIGURED = "PENDING_CONFIGURATION";
 
 /**
  * Verify an agreement exists, belongs to the project, and is fully signed.
@@ -153,7 +157,7 @@ const getOwnerEscrowForReview = async (projectId, ownerId, include = {}) => {
  * @returns {object} The created Escrow with allocations and milestones
  */
 const configureEscrow = async (projectId, ownerId, data) => {
-  const { totalAmount, agreementId, reviewPeriodDays, milestones } = data;
+  const { totalAmount, agreementId, reviewPeriodDays, milestones, fundingDeadline } = data;
 
   // 1. Verify project exists and requester is owner
   const project = await prisma.project.findUnique({
@@ -197,6 +201,7 @@ const configureEscrow = async (projectId, ownerId, data) => {
         agreementId,
         totalAmount,
         reviewPeriodDays: reviewPeriodDays || 7,
+        fundingDeadline: fundingDeadline ? new Date(fundingDeadline) : null,
         status: "PENDING_FUNDING",
       },
     });
@@ -250,9 +255,10 @@ const configureEscrow = async (projectId, ownerId, data) => {
  *
  * @param {string} projectId - The project ID
  * @param {string} userId - The requesting user's ID
- * @returns {object} Full escrow details with allocations, milestones, and activities
+ * @returns {object|null} Full escrow details with allocations, milestones, and activities,
+ *   or null when the project has no escrow yet
  */
-const getEscrowByProject = async (projectId, userId) => {
+const findEscrowByProject = async (projectId, userId) => {
   // Verify project access
   const project = await prisma.project.findUnique({
     where: { id: projectId },
@@ -309,10 +315,18 @@ const getEscrowByProject = async (projectId, userId) => {
     },
   });
 
+  return withFundingDeadline(escrow);
+};
+
+/**
+ * Same as findEscrowByProject, but a project without an escrow is an error.
+ * Used where the escrow must already exist (after configuring or editing it).
+ */
+const getEscrowByProject = async (projectId, userId) => {
+  const escrow = await findEscrowByProject(projectId, userId);
   if (!escrow) {
     throw new Error("No escrow configuration found for this project.");
   }
-
   return escrow;
 };
 
@@ -493,8 +507,35 @@ const fundEscrow = async (projectId, ownerId) => {
     });
   }
 
-  return updatedEscrow;
+  return withFundingDeadline(updatedEscrow);
 };
+
+/**
+ * Status payload for a project whose owner hasn't configured an escrow yet.
+ * Same shape as a configured escrow's status, so the frontend can branch on `status`.
+ */
+const notConfiguredEscrowStatus = () => ({
+  escrowId: null,
+  status: ESCROW_NOT_CONFIGURED,
+  totalAmount: 0,
+  fundedAmount: 0,
+  releasedAmount: 0,
+  remainingAmount: 0,
+  reviewPeriodDays: null,
+  fundingDeadline: null,
+  fundingDeadlineInfo: getFundingDeadlineInfo(null),
+  milestoneStats: {
+    total: 0,
+    pending: 0,
+    inProgress: 0,
+    submitted: 0,
+    approved: 0,
+    released: 0,
+    disputed: 0,
+  },
+  allocations: [],
+  agreement: null,
+});
 
 /**
  * Get escrow status dashboard data.
@@ -504,7 +545,8 @@ const fundEscrow = async (projectId, ownerId) => {
  * @returns {object} Status summary with milestone progress and financial breakdown
  */
 const getEscrowStatus = async (projectId, userId) => {
-  const escrow = await getEscrowByProject(projectId, userId);
+  const escrow = await findEscrowByProject(projectId, userId);
+  if (!escrow) return notConfiguredEscrowStatus();
 
   const milestoneStats = {
     total: escrow.milestones.length,
@@ -524,8 +566,11 @@ const getEscrowStatus = async (projectId, userId) => {
     releasedAmount: escrow.releasedAmount,
     remainingAmount: Number(escrow.fundedAmount) - Number(escrow.releasedAmount),
     reviewPeriodDays: escrow.reviewPeriodDays,
+    fundingDeadline: escrow.fundingDeadline,
+    fundingDeadlineInfo: escrow.fundingDeadlineInfo,
     milestoneStats,
     allocations: escrow.allocations.map((a) => ({
+      userId: a.userId,
       user: a.user,
       totalAmount: a.totalAmount,
       releasedAmount: a.releasedAmount,
@@ -547,7 +592,7 @@ const getEscrowStatus = async (projectId, userId) => {
  * @returns {object} The updated escrow with allocations and milestones
  */
 const updateEscrowTerms = async (projectId, ownerId, data) => {
-  const { totalAmount, agreementId, reviewPeriodDays, milestones } = data;
+  const { totalAmount, agreementId, reviewPeriodDays, milestones, fundingDeadline } = data;
 
   const { project, escrow } = await getOwnerEscrowForReview(projectId, ownerId, { allocations: true });
 
@@ -564,6 +609,11 @@ const updateEscrowTerms = async (projectId, ownerId, data) => {
   );
 
   const nextReviewPeriodDays = reviewPeriodDays ?? escrow.reviewPeriodDays;
+  const nextFundingDeadline =
+    fundingDeadline === undefined ? escrow.fundingDeadline : fundingDeadline ? new Date(fundingDeadline) : null;
+  const fundingDeadlineChanged =
+    (escrow.fundingDeadline ? escrow.fundingDeadline.getTime() : null) !==
+    (nextFundingDeadline ? nextFundingDeadline.getTime() : null);
   const removedUserIds = escrow.allocations
     .map((a) => a.userId)
     .filter((userId) => !(userId in allocationByUser));
@@ -577,6 +627,14 @@ const updateEscrowTerms = async (projectId, ownerId, data) => {
         totalAmount,
         reviewPeriodDays: nextReviewPeriodDays,
         agreementId: agreementId || escrow.agreementId,
+        ...(fundingDeadlineChanged
+          ? {
+              fundingDeadline: nextFundingDeadline,
+              // A new deadline gets its own reminders.
+              fundingReminderSentAt: null,
+              fundingDeadlinePassedNotifiedAt: null,
+            }
+          : {}),
       },
     });
     if (count === 0) {
@@ -792,6 +850,8 @@ const removeEscrowCollaborator = async (projectId, ownerId, collaboratorUserId) 
 
 module.exports = {
   configureEscrow,
+  ESCROW_NOT_CONFIGURED,
+  findEscrowByProject,
   getEscrowByProject,
   approveEscrowProposal,
   fundEscrow,

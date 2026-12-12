@@ -2,6 +2,15 @@ const prisma = require("../../../config/prismaClient");
 const { publishEvent } = require("../../../events/publisher");
 const EVENT_TYPES = require("../../../events/eventTypes");
 const escrowReleaseService = require("./escrowRelease.service");
+const { assertProjectNotCompleted } = require("../../../helpers/projectCompletion");
+const { DUE_DATE_EDITABLE_MILESTONE_STATUSES } = require("../../../helpers/escrowTerms");
+const { formatDeadlineDate } = require("../../../helpers/projectDeadline");
+
+const httpError = (status, message) => {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+};
 
 /**
  * Submit a milestone with supporting evidence.
@@ -536,7 +545,99 @@ const getMilestoneDetails = async (projectId, milestoneId, userId) => {
   return milestone;
 };
 
+/**
+ * Move a funded milestone's due date. Owner only, while the milestone is
+ * PENDING or IN_PROGRESS. Before funding, due dates change through the escrow
+ * terms edit instead, which asks collaborators to approve again.
+ * The review deadline and auto-release are not touched: they start from submission.
+ *
+ * @param {string} projectId
+ * @param {string} milestoneId
+ * @param {string} ownerId
+ * @param {string} dueDate - ISO date-time in the future
+ * @returns {object} The updated milestone
+ */
+const updateMilestoneDueDate = async (projectId, milestoneId, ownerId, dueDate) => {
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: { ownerId: true, name: true, isDeleted: true, status: true },
+  });
+
+  if (!project || project.isDeleted) {
+    throw httpError(404, "Project not found.");
+  }
+  if (project.ownerId !== ownerId) {
+    throw httpError(403, "Only the project owner can change milestone due dates.");
+  }
+  assertProjectNotCompleted(project, "Its milestones can't be changed.");
+
+  const milestone = await prisma.escrowMilestone.findUnique({
+    where: { id: milestoneId },
+    include: {
+      escrow: { select: { id: true, projectId: true, status: true } },
+      collaborators: { select: { userId: true } },
+    },
+  });
+
+  if (!milestone || milestone.escrow.projectId !== projectId) {
+    throw httpError(404, "Milestone not found.");
+  }
+  if (milestone.escrow.status === "PENDING_FUNDING") {
+    throw httpError(
+      409,
+      "This escrow isn't funded yet. Change due dates by editing the escrow terms, so collaborators can approve them."
+    );
+  }
+  if (!DUE_DATE_EDITABLE_MILESTONE_STATUSES.includes(milestone.status)) {
+    throw httpError(
+      409,
+      `The due date can only change while the milestone is pending or in progress. Current status: ${milestone.status}.`
+    );
+  }
+
+  const newDueDate = new Date(dueDate);
+
+  // Conditional on status so a submission that lands meanwhile wins.
+  const { count } = await prisma.escrowMilestone.updateMany({
+    where: { id: milestoneId, status: { in: DUE_DATE_EDITABLE_MILESTONE_STATUSES } },
+    data: { dueDate: newDueDate },
+  });
+  if (count === 0) {
+    throw httpError(409, "The milestone changed status while updating. Reload and try again.");
+  }
+
+  const previousDueDate = milestone.dueDate;
+  const details = `Milestone "${milestone.title}" due date ${previousDueDate ? `moved from ${formatDeadlineDate(previousDueDate)} ` : "set "}to ${formatDeadlineDate(newDueDate)}.`;
+
+  await prisma.escrowActivity.create({
+    data: {
+      escrowId: milestone.escrow.id,
+      userId: ownerId,
+      action: "MILESTONE_DUE_DATE_CHANGED",
+      details,
+      metadata: { milestoneId, previousDueDate, dueDate: newDueDate },
+    },
+  });
+
+  await prisma.activityLog.create({
+    data: { projectId, action: "MILESTONE_DUE_DATE_CHANGED", details },
+  });
+
+  await publishEvent(EVENT_TYPES.MILESTONE_DUE_DATE_CHANGED, {
+    projectId,
+    projectName: project.name,
+    milestoneId,
+    milestoneTitle: milestone.title,
+    collaboratorIds: milestone.collaborators.map((c) => c.userId),
+    previousDueDate,
+    dueDate: newDueDate,
+  });
+
+  return prisma.escrowMilestone.findUnique({ where: { id: milestoneId } });
+};
+
 module.exports = {
+  updateMilestoneDueDate,
   submitMilestone,
   approveMilestone,
   disputeMilestone,

@@ -24,6 +24,7 @@ const {
   marketplaceSettingsSchema,
 } = require("../../../schemas/adminSettings.schema");
 const { ADMIN_PERMISSIONS } = require("../../../config/constants");
+const { sendValidationError, zodIssueMessages } = require("../../../helpers/validationError");
 
 const router = Router();
 
@@ -109,10 +110,7 @@ router.get(
     const result = getSettingsAuditQuerySchema.safeParse(req.query);
 
     if (!result.success) {
-      return res.status(400).json({
-        message: "Validation failed",
-        errors: result.error.issues.map((issue) => issue.message),
-      });
+      return sendValidationError(res, zodIssueMessages(result.error));
     }
 
     next();
