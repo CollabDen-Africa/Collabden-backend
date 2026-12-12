@@ -61,6 +61,10 @@ router.get("/me", getMySubscription);
  * /api/v1/subscriptions/subscribe:
  *   post:
  *     summary: Subscribe to a premium plan or upgrade
+ *     description: |
+ *       `ADVANCE`, `PRO` and `ELITE` debit the plan price for the billing cycle from the wallet.
+ *       `BASIC` switches back to the free Basic plan; nothing is charged.
+ *       A paid tier whose plan hasn't been set up returns an error ("Subscription plan is not configured").
  *     tags: [Subscriptions]
  *     security:
  *       - bearerAuth: []
@@ -76,13 +80,15 @@ router.get("/me", getMySubscription);
  *             properties:
  *               tier:
  *                 type: string
- *                 enum: [ADVANCE, PRO, ELITE]
+ *                 enum: [BASIC, ADVANCE, PRO, ELITE]
  *               billingCycle:
  *                 type: string
  *                 enum: [MONTHLY, ANNUAL]
  *     responses:
  *       200:
  *         description: Successfully subscribed
+ *       400:
+ *         $ref: '#/components/responses/ValidationFailed'
  */
 router.post("/subscribe", validateRequest(subscribeSchema), subscribe);
 
