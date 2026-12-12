@@ -23,6 +23,9 @@ const {
   formatDeadlineDate,
 } = require("../../../helpers/projectDeadline");
 const { withCardDisplayName } = require("../../../helpers/collaboratorCard");
+const { buildMarketplaceConditions, buildMarketplaceOrderBy } = require("../../../helpers/marketplaceFilters");
+const { escapeLikePattern, containsInsensitive } = require("../../../helpers/likePattern");
+const { Prisma } = require("@prisma/client");
 const {
   COMPLETED_PROJECT_STATUS,
   getEscrowCompletionBlocker,
@@ -1332,17 +1335,60 @@ const getProjectMetadataService = async (projectId) => {
   };
 };
 
+/**
+ * IDs of marketplace-visible projects matching the text filters, which need SQL:
+ * case-insensitive keyword matching inside the required roles and skills arrays,
+ * and a search across name, description, genre, required skills and roles, and
+ * the owner's name. Returns null when no text filter is set.
+ */
+const findMarketplaceTextMatches = async ({ role, skills, search }) => {
+  if (!role && !skills && !search) return null;
+
+  const conditions = [
+    Prisma.sql`p."isDeleted" = false AND p.visibility = 'PUBLIC' AND p."openToCollaborators" = true`,
+  ];
+  const keywordPatterns = (terms) => terms.map((term) => `%${escapeLikePattern(term)}%`);
+
+  if (role) {
+    conditions.push(
+      Prisma.sql`EXISTS (SELECT 1 FROM unnest(p."requiredRoles") AS r WHERE r ILIKE ANY(${keywordPatterns(role)}::text[]))`
+    );
+  }
+  if (skills) {
+    conditions.push(
+      Prisma.sql`EXISTS (SELECT 1 FROM unnest(p."requiredSkills") AS k WHERE k ILIKE ANY(${keywordPatterns(skills)}::text[]))`
+    );
+  }
+  if (search) {
+    const pattern = `%${escapeLikePattern(search)}%`;
+    conditions.push(Prisma.sql`(
+      p.name ILIKE ${pattern} OR p.description ILIKE ${pattern} OR p.genre ILIKE ${pattern}
+      OR EXISTS (SELECT 1 FROM unnest(p."requiredSkills" || p."requiredRoles") AS t WHERE t ILIKE ${pattern})
+      OR o."displayName" ILIKE ${pattern} OR o."firstName" ILIKE ${pattern} OR o."lastName" ILIKE ${pattern}
+    )`);
+  }
+
+  const rows = await prisma.$queryRaw`
+    SELECT p.id FROM "Project" p
+    JOIN "UserProfile" o ON o.id = p."ownerId"
+    WHERE ${Prisma.join(conditions, " AND ")}
+  `;
+  return rows.map((row) => row.id);
+};
+
+/**
+ * Public projects open to collaboration, with filters, search, sorting and pages.
+ *
+ * @param {string} userId
+ * @param {object} filters - parsed marketplaceQuerySchema
+ */
 const getMarketplaceProjectsService = async (userId, filters = {}) => {
   const {
     page = 1,
     genre,
     role,
-    requirements,
     skills,
     search,
-    location,
-    startDate,
-    endDate,
     sortBy = "createdAt",
     sortOrder = "desc",
   } = filters;
@@ -1361,35 +1407,21 @@ const getMarketplaceProjectsService = async (userId, filters = {}) => {
     throw new Error("Search is currently disabled on the marketplace.");
   }
 
-  const skillsQuery = requirements || skills;
-  if (skillsQuery && !marketplaceSettings.enableSkillBasedSearch) {
+  if (skills && !marketplaceSettings.enableSkillBasedSearch) {
     throw new Error(
       "Skill-based search is currently disabled by administrator."
     );
   }
-
-  if (location && !marketplaceSettings.enableLocationBasedSearch) {
-    throw new Error(
-      "Location-based search is currently disabled by administrator."
-    );
-  }
   // ───────────────────────────────────────────────────────────────────────────
 
-  const limit =
-    filters.limit !== undefined
-      ? filters.limit
-      : marketplaceSettings.searchResultsPerPage || 20;
-
-  const skip =
-    (Math.max(1, parseInt(page) || 1) - 1) *
-    Math.min(100, Math.max(1, parseInt(limit) || 20));
-  const take = Math.min(100, Math.max(1, parseInt(limit) || 20));
+  const take = Math.min(100, filters.limit || marketplaceSettings.searchResultsPerPage || 20);
+  const skip = (page - 1) * take;
 
   const where = {
     isDeleted: false,
     visibility: "PUBLIC",
     openToCollaborators: true,
-    AND: [],
+    AND: buildMarketplaceConditions(filters),
   };
 
   // Exclude pending/rejected listings when listing approval is required
@@ -1405,39 +1437,13 @@ const getMarketplaceProjectsService = async (userId, filters = {}) => {
   }
 
   if (genre) {
-    where.genre = { contains: genre, mode: "insensitive" };
+    where.genre = containsInsensitive(genre);
   }
 
-  if (role) {
-    where.requiredRoles = { has: role };
+  const textMatchIds = await findMarketplaceTextMatches({ role, skills, search });
+  if (textMatchIds) {
+    where.AND.push({ id: { in: textMatchIds } });
   }
-
-  if (skillsQuery) {
-    where.requiredSkills = { has: skillsQuery };
-  }
-
-  if (search) {
-    where.AND.push({
-      OR: [
-        { name: { contains: search, mode: "insensitive" } },
-        { description: { contains: search, mode: "insensitive" } },
-      ],
-    });
-  }
-
-  if (startDate) {
-    where.startDate = { gte: new Date(startDate) };
-  }
-
-  if (endDate) {
-    where.endDate = { lte: new Date(endDate) };
-  }
-
-  const allowedSortFields = ["createdAt", "updatedAt", "name", "startDate"];
-  const validSortBy = allowedSortFields.includes(sortBy) ? sortBy : "createdAt";
-  const validSortOrder = ["asc", "desc"].includes(sortOrder.toLowerCase())
-    ? sortOrder.toLowerCase()
-    : "desc";
 
   const total = await prisma.project.count({ where });
 
@@ -1468,7 +1474,7 @@ const getMarketplaceProjectsService = async (userId, filters = {}) => {
         },
       },
     },
-    orderBy: { [validSortBy]: validSortOrder },
+    orderBy: buildMarketplaceOrderBy(sortBy, sortOrder),
     skip,
     take,
   });
