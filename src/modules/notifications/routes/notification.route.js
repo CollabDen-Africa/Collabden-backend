@@ -247,6 +247,10 @@ router.patch("/:id/read", authMiddleware, markNotificationRead);
  *                   example: 3
  *       400:
  *         description: Validation failed (neither or both of ids and all, empty or more than 100 ids)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ValidationError'
  *       401:
  *         description: Unauthorized
  */

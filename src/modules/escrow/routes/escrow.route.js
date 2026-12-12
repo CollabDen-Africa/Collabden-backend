@@ -1010,6 +1010,10 @@ router.patch(
  *               milestone: { id: "ms_1", escrowId: "esc_1", title: "Mixdown", status: "IN_PROGRESS", dueDate: "2027-01-20T17:00:00.000Z", reviewDeadline: null }
  *       400:
  *         description: Missing, invalid or past dueDate
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ValidationError'
  *       403:
  *         description: Not the project owner
  *       404:

@@ -174,6 +174,10 @@ const router = Router();
  *                         sort: { type: string, example: rating, description: The sort actually applied }
  *       400:
  *         description: Invalid query (bad sort, minRating, page, limit, verified, activeWithinDays or too many terms)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ValidationError'
  */
 // The controller excludes req.user.id from marketplace results. Authentication is
 // required here so that identity is available for every marketplace request.
@@ -287,6 +291,10 @@ router.get("/", authMiddleware, getCollaborators);
  *                         sort: { type: string, example: rating, description: The sort actually applied }
  *       400:
  *         description: Invalid query (bad sort, minRating, page, limit, verified, activeWithinDays or too many terms)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ValidationError'
  */
 router.get("/connected", authMiddleware, getConnectedCollaborators);
 

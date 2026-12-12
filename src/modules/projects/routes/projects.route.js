@@ -1186,6 +1186,10 @@ router.get("/", getProjects);
  *               meta: { total: 1, page: 1, limit: 20, totalPages: 1 }
  *       400:
  *         description: Invalid query (unknown sortBy or pricingType, bad dates or amounts, minBudget above maxBudget, too many terms)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ValidationError'
  */
 router.get("/marketplace", getMarketplace);
 
@@ -1844,6 +1848,10 @@ router.post("/:id/complete", completeProject);
  *                   example: 4
  *       400:
  *         description: Validation failed (neither or both of ids and all, empty or more than 100 ids)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ValidationError'
  *       403:
  *         description: Not the owner or an active collaborator
  *       404:

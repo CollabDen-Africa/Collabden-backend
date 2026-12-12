@@ -60,6 +60,10 @@ router.use(authMiddleware);
  *               feedback: { id: "cm1", subject: "Love the workspace", message: "Task board is great...", rating: 5, category: GENERAL, status: NEW, createdAt: "2026-12-10T09:00:00.000Z", updatedAt: "2026-12-10T09:00:00.000Z" }
  *       400:
  *         description: Validation failed
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ValidationError'
  *       429:
  *         description: Too many submissions; try again later
  */
@@ -85,6 +89,10 @@ router.post("/", feedbackRateLimit, validateRequest(createFeedbackSchema), submi
  *         description: "{ feedback: [...], pagination: { page, limit, total, totalPages } }"
  *       400:
  *         description: Validation failed
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ValidationError'
  */
 router.get("/mine", getMyFeedback);
 

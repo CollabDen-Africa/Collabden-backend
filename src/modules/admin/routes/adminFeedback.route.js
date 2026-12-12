@@ -57,6 +57,10 @@ router.use(adminMiddleware());
  *         description: "{ data: { feedback: [...with user], newCount, pagination } }"
  *       400:
  *         description: Validation failed
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ValidationError'
  *       403:
  *         description: Missing permission
  */
@@ -76,6 +80,10 @@ router.get("/", checkPermission(ADMIN_PERMISSIONS.SUPPORT_TICKETS_VIEW), listFee
  *         description: "{ data: { featureRequests, pagination } }"
  *       400:
  *         description: Validation failed
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ValidationError'
  */
 router.get(
   "/feature-requests",
@@ -116,6 +124,10 @@ router.get(
  *         description: Updated
  *       400:
  *         description: Validation failed (send at least one field)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ValidationError'
  *       404:
  *         description: Feature request not found
  *   delete:
@@ -180,6 +192,10 @@ router.delete(
  *         description: Updated
  *       400:
  *         description: Validation failed (send at least one field)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ValidationError'
  *       404:
  *         description: Feedback not found
  */
