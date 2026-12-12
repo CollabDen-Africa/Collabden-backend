@@ -364,7 +364,10 @@ router.post(
  * /api/v1/projects/{projectId}/escrow:
  *   get:
  *     summary: Get escrow details for a project
- *     description: Returns the full escrow configuration including allocations, milestones, and activity history. Accessible to project owners and active collaborators.
+ *     description: |
+ *       Returns the full escrow configuration including allocations, milestones, and activity history.
+ *       Accessible to project owners and active collaborators.
+ *       Returns `200` with a `null` body when the owner hasn't configured an escrow yet.
  *     tags: [Escrow]
  *     security:
  *       - bearerAuth: []
@@ -376,13 +379,15 @@ router.post(
  *           type: string
  *     responses:
  *       200:
- *         description: Escrow details retrieved
+ *         description: Escrow details, or null when no escrow is configured
  *         content:
  *           application/json:
  *             schema:
- *               $ref: '#/components/schemas/Escrow'
+ *               nullable: true
+ *               allOf:
+ *                 - $ref: '#/components/schemas/Escrow'
  *       404:
- *         description: No escrow found
+ *         description: Project not found
  *       401:
  *         description: Unauthorized
  */
@@ -580,7 +585,10 @@ router.delete(
  * /api/v1/projects/{projectId}/escrow/status:
  *   get:
  *     summary: Get escrow status dashboard
- *     description: Returns a summary of escrow funding status, milestone progress, released/remaining amounts, and allocation breakdowns.
+ *     description: |
+ *       Returns a summary of escrow funding status, milestone progress, released/remaining amounts, and allocation breakdowns.
+ *       When the owner hasn't configured an escrow yet, returns `200` with `status: PENDING_CONFIGURATION`,
+ *       `escrowId: null`, zero amounts and empty `allocations`.
  *     tags: [Escrow]
  *     security:
  *       - bearerAuth: []
@@ -593,8 +601,27 @@ router.delete(
  *     responses:
  *       200:
  *         description: Escrow status retrieved
+ *         content:
+ *           application/json:
+ *             example:
+ *               escrowId: "esc_1"
+ *               status: "PENDING_FUNDING"
+ *               totalAmount: "50000"
+ *               fundedAmount: "0"
+ *               releasedAmount: "0"
+ *               remainingAmount: 0
+ *               reviewPeriodDays: 7
+ *               milestoneStats: { total: 2, pending: 2, inProgress: 0, submitted: 0, approved: 0, released: 0, disputed: 0 }
+ *               allocations:
+ *                 - userId: "u2"
+ *                   user: { id: "u2", email: "ada@example.com", firstName: "Ada", lastName: "Obi", displayName: "Ada" }
+ *                   totalAmount: "50000"
+ *                   releasedAmount: "0"
+ *                   remainingAmount: 50000
+ *                   approvalStatus: "APPROVED"
+ *               agreement: { id: "agr_1", title: "Collaboration Agreement", status: "SIGNED" }
  *       404:
- *         description: No escrow found
+ *         description: Project not found
  *       401:
  *         description: Unauthorized
  */

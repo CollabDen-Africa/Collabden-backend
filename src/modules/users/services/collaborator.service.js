@@ -1,6 +1,7 @@
 const prisma = require("../../../config/prismaClient");
 const { publishEvent } = require("../../../events/publisher");
 const EVENT_TYPES = require("../../../events/eventTypes");
+const { withCardDisplayName } = require("../../../helpers/collaboratorCard");
 const {
   getPlatformGeneralSettings,
   getPlatformMarketplaceSettings,
@@ -131,11 +132,10 @@ const listCollaborators = async (filters = {}) => {
     }
   }
 
-  return await prisma.userProfile.findMany({
+  const profiles = await prisma.userProfile.findMany({
     where,
     select: {
       id: true,
-      email: true,
       displayName: true,
       legalName: true,
       firstName: true,
@@ -151,6 +151,8 @@ const listCollaborators = async (filters = {}) => {
     },
     orderBy: { createdAt: "desc" },
   });
+
+  return profiles.map(withCardDisplayName);
 };
 
 /**

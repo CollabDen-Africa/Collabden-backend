@@ -91,6 +91,7 @@ const registerNotificationListeners = (subscriberClient) => {
     EVENT_TYPES.PROJECT_COMPLETED,
     EVENT_TYPES.PROJECT_DEADLINE_APPROACHING,
     EVENT_TYPES.PROJECT_DEADLINE_PASSED,
+    EVENT_TYPES.PROJECT_DEADLINE_CHANGED,
     (err) => {
       if (err) {
         console.error("[Subscriber] Failed to subscribe:", err.message);
@@ -221,6 +222,10 @@ const registerNotificationListeners = (subscriberClient) => {
 
         case EVENT_TYPES.PROJECT_DEADLINE_PASSED:
           await handleProjectDeadlinePassed(payload);
+          break;
+
+        case EVENT_TYPES.PROJECT_DEADLINE_CHANGED:
+          await handleProjectDeadlineChanged(payload);
           break;
 
         default:
@@ -1118,6 +1123,25 @@ const handleProjectDeadlinePassed = async ({ projectId, projectName, ownerId, co
     message: `"${name}" passed its deadline on ${date}.`,
     type: "PROJECT_DEADLINE_PASSED",
     link,
+  });
+};
+
+/**
+ * Handle PROJECT_DEADLINE_CHANGED event —
+ * tell active collaborators the owner moved or removed the project deadline.
+ */
+const handleProjectDeadlineChanged = async ({ projectId, projectName, collaboratorIds = [], endDate }) => {
+  console.log(`[Listener] Processing PROJECT_DEADLINE_CHANGED for project ${projectId}`);
+
+  const name = projectName || "A project you're on";
+  await notifyUsers({
+    recipientIds: collaboratorIds,
+    title: "Deadline Changed",
+    message: endDate
+      ? `The deadline for "${name}" is now ${formatDeadlineDate(endDate)}.`
+      : `"${name}" no longer has a deadline.`,
+    type: "PROJECT_DEADLINE_CHANGED",
+    link: `/projects/${projectId}`,
   });
 };
 

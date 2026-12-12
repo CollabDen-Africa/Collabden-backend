@@ -1568,6 +1568,11 @@ router.post("/:id/invitations/respond", respondToInvite);
  * /api/v1/projects/{id}:
  *   put:
  *     summary: Update project details
+ *     description: |
+ *       Owner only. The end date must be after the start date on every update, comparing against
+ *       the stored value of whichever date isn't sent. Send `endDate: null` to remove the deadline.
+ *       Changing `endDate` resets the deadline reminders, adds a `DEADLINE_CHANGED` entry to the
+ *       project activity, and sends active collaborators a `PROJECT_DEADLINE_CHANGED` notification.
  *     tags: [Projects]
  *     security:
  *       - bearerAuth: []
@@ -1629,6 +1634,8 @@ router.post("/:id/invitations/respond", respondToInvite);
  *     responses:
  *       200:
  *         description: Project updated successfully
+ *       400:
+ *         description: Invalid start or end date, or end date not after the start date
  *       403:
  *         description: Only the owner can update project settings
  *       404:

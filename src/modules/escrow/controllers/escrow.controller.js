@@ -19,7 +19,8 @@ const configureEscrow = async (req, res) => {
 
 const getProjectEscrow = async (req, res) => {
   try {
-    const result = await escrowService.getEscrowByProject(
+    // null when the owner hasn't configured an escrow yet
+    const result = await escrowService.findEscrowByProject(
       req.params.projectId,
       req.user.id
     );

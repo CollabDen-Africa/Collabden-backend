@@ -39,6 +39,7 @@ const adminSettingsRoutes = require("./modules/admin/routes/adminSettings.route"
 const adminFeedbackRoutes = require("./modules/admin/routes/adminFeedback.route");
 const feedbackRoutes = require("./modules/feedback/routes/feedback.route");
 const featureRequestRoutes = require("./modules/feedback/routes/featureRequest.route");
+const configRoutes = require("./modules/config/routes/config.route");
 const path = require("path");
 const app = express();
 app.use(express.static(path.join(__dirname, "../public")));
@@ -81,6 +82,7 @@ app.use("/api/v1/projects", escrowRoutes);
 app.use("/api/v1/subscriptions", subscriptionRoutes);
 app.use("/api/v1/feedback", feedbackRoutes);
 app.use("/api/v1/feature-requests", featureRequestRoutes);
+app.use("/api/v1/config", configRoutes);
 app.use("/api/v1/admin/auth", adminAuthRoutes);
 app.use("/api/v1/admin/users", adminUsersRoutes);
 app.use("/api/v1/admin/permissions", adminPermissionsRoutes);

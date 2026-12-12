@@ -4,6 +4,9 @@
  */
 
 const MIN_ESCROW_AMOUNT = 1000;
+const ESCROW_CURRENCY = "NGN";
+// Days the owner has to review a submitted milestone before it is auto-released.
+const REVIEW_PERIOD_DAYS = { min: 1, max: 30, default: 7 };
 
 /**
  * Each collaborator on a milestone receives the FULL milestone amount.
@@ -76,6 +79,8 @@ const planCollaboratorRemoval = (milestones, userId) => {
 
 module.exports = {
   MIN_ESCROW_AMOUNT,
+  ESCROW_CURRENCY,
+  REVIEW_PERIOD_DAYS,
   calculateEffectiveTotalCost,
   buildEscrowTerms,
   planCollaboratorRemoval,

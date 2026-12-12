@@ -1,4 +1,7 @@
 const { z } = require("zod");
+const { MIN_ESCROW_AMOUNT, REVIEW_PERIOD_DAYS } = require("../helpers/escrowTerms");
+
+const minEscrowMessage = `Minimum escrow amount is ₦${MIN_ESCROW_AMOUNT.toLocaleString("en-NG")}`;
 
 /**
  * Schema for configuring a new escrow on a project.
@@ -9,17 +12,17 @@ const { z } = require("zod");
 const configureEscrowSchema = z.object({
   totalAmount: z
     .number({ required_error: "Total escrow amount is required" })
-    .min(1000, "Minimum escrow amount is ₦1,000"),
+    .min(MIN_ESCROW_AMOUNT, minEscrowMessage),
   agreementId: z
     .string({ required_error: "Agreement ID is required" })
     .min(1, "Agreement ID is required"),
   reviewPeriodDays: z
     .number()
     .int()
-    .min(1, "Review period must be at least 1 day")
-    .max(30, "Review period cannot exceed 30 days")
+    .min(REVIEW_PERIOD_DAYS.min, `Review period must be at least ${REVIEW_PERIOD_DAYS.min} day`)
+    .max(REVIEW_PERIOD_DAYS.max, `Review period cannot exceed ${REVIEW_PERIOD_DAYS.max} days`)
     .optional()
-    .default(7),
+    .default(REVIEW_PERIOD_DAYS.default),
   milestones: z
     .array(
       z.object({
@@ -52,8 +55,8 @@ const updateEscrowSchema = configureEscrowSchema.extend({
   reviewPeriodDays: z
     .number()
     .int()
-    .min(1, "Review period must be at least 1 day")
-    .max(30, "Review period cannot exceed 30 days")
+    .min(REVIEW_PERIOD_DAYS.min, `Review period must be at least ${REVIEW_PERIOD_DAYS.min} day`)
+    .max(REVIEW_PERIOD_DAYS.max, `Review period cannot exceed ${REVIEW_PERIOD_DAYS.max} days`)
     .optional(),
 });
 

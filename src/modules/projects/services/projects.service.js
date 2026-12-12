@@ -17,7 +17,12 @@ const {
 const { resolveMessageVoiceUrls } = require("../../messaging/services/voiceUpload.service");
 const { resolveMessageAttachmentUrls } = require("./projectMessageAttachments.service");
 const { visibleActivityWhere } = require("./projectActivity.service");
-const { withDeadline } = require("../../../helpers/projectDeadline");
+const {
+  withDeadline,
+  assertValidProjectDates,
+  formatDeadlineDate,
+} = require("../../../helpers/projectDeadline");
+const { withCardDisplayName } = require("../../../helpers/collaboratorCard");
 const {
   COMPLETED_PROJECT_STATUS,
   getEscrowCompletionBlocker,
@@ -845,10 +850,44 @@ const deadlineChanged = (currentEndDate, nextEndDate) => {
   return current !== next;
 };
 
+/**
+ * Log a deadline change on the project and tell its active collaborators.
+ * The owner made the change, so they aren't notified.
+ */
+const recordDeadlineChange = async ({ projectId, projectName, ownerId, collaboratorIds, previousEndDate, endDate }) => {
+  await prisma.activityLog.create({
+    data: {
+      projectId,
+      action: "DEADLINE_CHANGED",
+      details: endDate
+        ? `Project deadline set to ${formatDeadlineDate(endDate)}.`
+        : "Project deadline removed.",
+    },
+  });
+
+  await publishEvent(EVENT_TYPES.PROJECT_DEADLINE_CHANGED, {
+    projectId,
+    projectName,
+    ownerId,
+    collaboratorIds: collaboratorIds.filter((id) => id !== ownerId),
+    previousEndDate,
+    endDate,
+  });
+};
+
 const updateProjectService = async (projectId, userId, updateData) => {
   const project = await prisma.project.findUnique({
     where: { id: projectId },
-    select: { ownerId: true, isDeleted: true, metadata: true, status: true, endDate: true },
+    select: {
+      ownerId: true,
+      name: true,
+      isDeleted: true,
+      metadata: true,
+      status: true,
+      startDate: true,
+      endDate: true,
+      collaborators: { where: { isActive: true }, select: { userId: true } },
+    },
   });
 
   if (!project || project.isDeleted) {
@@ -862,6 +901,13 @@ const updateProjectService = async (projectId, userId, updateData) => {
   if (updateData.openToCollaborators === true) {
     assertProjectNotCompleted(project, "It can't be reopened to collaborators.");
   }
+
+  // Dates as they will be after this update.
+  assertValidProjectDates(
+    updateData.startDate !== undefined ? updateData.startDate : project.startDate,
+    updateData.endDate !== undefined ? updateData.endDate : project.endDate
+  );
+  const endDateChanged = deadlineChanged(project.endDate, updateData.endDate);
 
   // If being opened to collaborators for the first time (or re-opened), enforce rules
   if (updateData.openToCollaborators === true) {
@@ -909,17 +955,12 @@ const updateProjectService = async (projectId, userId, updateData) => {
     }
 
     // Deadline rule
-    const endDate = updateData.endDate;
-    const startDate = updateData.startDate || project.startDate;
-    if (marketplaceSettings.requireProjectDeadline) {
-      if (!endDate) {
-        throw new Error(
-          "A project deadline (end date) is required for marketplace listings."
-        );
-      }
-      if (new Date(endDate) <= new Date(startDate)) {
-        throw new Error("Project end date must be after the start date.");
-      }
+    // (start/end order is checked for every update above)
+    const endDate = updateData.endDate !== undefined ? updateData.endDate : project.endDate;
+    if (marketplaceSettings.requireProjectDeadline && !endDate) {
+      throw new Error(
+        "A project deadline (end date) is required for marketplace listings."
+      );
     }
 
     // Pricing model rules
@@ -974,7 +1015,7 @@ const updateProjectService = async (projectId, userId, updateData) => {
         ? (updateData.pricingType || null)
         : undefined,
       // A new deadline gets its own reminders.
-      ...(deadlineChanged(project.endDate, updateData.endDate)
+      ...(endDateChanged
         ? { deadlineReminderSentAt: null, deadlinePassedNotifiedAt: null }
         : {}),
     },
@@ -985,6 +1026,17 @@ const updateProjectService = async (projectId, userId, updateData) => {
     userId,
     updateData,
   });
+
+  if (endDateChanged) {
+    await recordDeadlineChange({
+      projectId,
+      projectName: updatedProject.name,
+      ownerId: project.ownerId,
+      collaboratorIds: project.collaborators.map((c) => c.userId),
+      previousEndDate: project.endDate,
+      endDate: updatedProject.endDate,
+    });
+  }
 
   return withDeadline(updatedProject);
 };
@@ -1396,7 +1448,8 @@ const getMarketplaceProjectsService = async (userId, filters = {}) => {
         select: {
           id: true,
           displayName: true,
-          email: true,
+          firstName: true,
+          lastName: true,
           avatarUrl: true,
           tier: true,
           identityVerified: true,
@@ -1421,7 +1474,7 @@ const getMarketplaceProjectsService = async (userId, filters = {}) => {
   });
 
   return {
-    projects: projects.map((p) => withDeadline(p)),
+    projects: projects.map((p) => withDeadline({ ...p, owner: withCardDisplayName(p.owner) })),
     meta: {
       total,
       page: parseInt(page),
@@ -1439,7 +1492,8 @@ const getMarketplaceProjectSummaryService = async (projectId) => {
         select: {
           id: true,
           displayName: true,
-          email: true,
+          firstName: true,
+          lastName: true,
           avatarUrl: true,
           tier: true,
           identityVerified: true,
@@ -1457,7 +1511,7 @@ const getMarketplaceProjectSummaryService = async (projectId) => {
     throw new Error("Project summary not found, is private, or not open to collaborators.");
   }
 
-  return withDeadline(project);
+  return withDeadline({ ...project, owner: withCardDisplayName(project.owner) });
 };
 
 const reportProjectService = async (projectId, reporterId, reportData) => {
