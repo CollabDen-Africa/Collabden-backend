@@ -8,7 +8,7 @@
 const { containsInsensitive } = require("./likePattern");
 const { WAT_OFFSET_MS } = require("./watTime");
 
-const TRANSACTION_TYPES = ["FUNDING", "WITHDRAWAL", "ESCROW_CREDIT", "ESCROW_DEBIT"];
+const TRANSACTION_TYPES = ["FUNDING", "WITHDRAWAL", "ESCROW_CREDIT", "ESCROW_DEBIT", "SUBSCRIPTION_PAYMENT"];
 const TRANSACTION_STATUSES = ["PENDING", "COMPLETED", "FAILED", "REVERSED"];
 
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;

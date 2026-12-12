@@ -30,7 +30,7 @@ router.use(adminMiddleware());
  *         name: type
  *         schema:
  *           type: string
- *         description: Filter by type (FUNDING, WITHDRAWAL, ESCROW_CREDIT, ESCROW_DEBIT)
+ *         description: Filter by type (FUNDING, WITHDRAWAL, ESCROW_CREDIT, ESCROW_DEBIT, SUBSCRIPTION_PAYMENT)
  *       - in: query
  *         name: status
  *         schema:

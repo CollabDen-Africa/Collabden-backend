@@ -105,6 +105,7 @@ test("query schemas", () => {
   assert.deepEqual(ok.data.status, ["COMPLETED"]);
   assert.equal(ok.data.limit, 50);
 
+  assert.deepEqual(transactionHistoryQuerySchema.safeParse({ type: "subscription_payment" }).data.type, ["SUBSCRIPTION_PAYMENT"]);
   assert.equal(transactionHistoryQuerySchema.safeParse({ type: "GIFT" }).success, false);
   assert.equal(transactionHistoryQuerySchema.safeParse({ limit: "101" }).success, false);
   assert.equal(transactionHistoryQuerySchema.safeParse({ from: "2026-12-02", to: "2026-12-01" }).success, false);
