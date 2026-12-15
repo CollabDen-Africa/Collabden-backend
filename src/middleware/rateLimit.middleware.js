@@ -10,17 +10,10 @@ const withTimeout = (promise) =>
   ]);
 
 /**
- * Per-user fixed-window rate limiter backed by Redis. Must run after authMiddleware.
- * Routes that share a `name` share one budget.
- *
- * @param {{ name: string, max: number, windowSeconds: number }} options
+ * Fixed-window counter in Redis. Calls next() unless the key is over `max`, in which
+ * case it answers 429. Fails open if Redis is slow or down.
  */
-const rateLimitPerUser = ({ name, max, windowSeconds }) => async (req, res, next) => {
-  const userId = req.user?.id;
-  if (!userId) return next();
-
-  const key = `ratelimit:${name}:${userId}`;
-
+const applyLimit = async (key, { name, max, windowSeconds }, res, next) => {
   try {
     const [[, count], [, ttl]] = await withTimeout(
       publisherClient.multi().incr(key).ttl(key).exec()
@@ -47,4 +40,27 @@ const rateLimitPerUser = ({ name, max, windowSeconds }) => async (req, res, next
   return next();
 };
 
-module.exports = { rateLimitPerUser };
+/**
+ * Per-user fixed-window rate limiter backed by Redis. Must run after authMiddleware.
+ * Routes that share a `name` share one budget.
+ *
+ * @param {{ name: string, max: number, windowSeconds: number }} options
+ */
+const rateLimitPerUser = (options) => async (req, res, next) => {
+  const userId = req.user?.id;
+  if (!userId) return next();
+  return applyLimit(`ratelimit:${options.name}:${userId}`, options, res, next);
+};
+
+/**
+ * Per-IP fixed-window rate limiter for unauthenticated routes. Behind a proxy that
+ * Express doesn't trust, every request shares the proxy's IP, so the budget is global.
+ *
+ * @param {{ name: string, max: number, windowSeconds: number }} options
+ */
+const rateLimitPerIp = (options) => async (req, res, next) => {
+  const ip = req.ip || req.socket?.remoteAddress || "unknown";
+  return applyLimit(`ratelimit:${options.name}:ip:${ip}`, options, res, next);
+};
+
+module.exports = { rateLimitPerUser, rateLimitPerIp };

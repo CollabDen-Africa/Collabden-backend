@@ -23,6 +23,7 @@ const { initEscrowFundingDeadlineReminders } = require("./jobs/escrowFundingDead
 const subscriptionRoutes = require("./modules/subscriptions/routes/subscription.route");
 const notificationSettingRoutes = require("./modules/notifications/routes/notificationSetting.route");
 const adminAuthRoutes = require("./modules/admin/routes/adminAuth.route");
+const adminBootstrapRoutes = require("./modules/admin/routes/adminBootstrap.route");
 const adminUsersRoutes = require("./modules/admin/routes/adminUsers.route");
 const adminPermissionsRoutes = require("./modules/admin/routes/adminPermissions.route");
 const adminProjectsRoutes = require("./modules/admin/routes/adminProjects.route");
@@ -85,6 +86,7 @@ app.use("/api/v1/feedback", feedbackRoutes);
 app.use("/api/v1/feature-requests", featureRequestRoutes);
 app.use("/api/v1/config", configRoutes);
 app.use("/api/v1/admin/auth", adminAuthRoutes);
+app.use("/api/v1/admin/bootstrap", adminBootstrapRoutes);
 app.use("/api/v1/admin/users", adminUsersRoutes);
 app.use("/api/v1/admin/permissions", adminPermissionsRoutes);
 app.use("/api/v1/admin/projects", adminProjectsRoutes);
