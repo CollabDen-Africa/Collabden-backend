@@ -73,6 +73,16 @@ model AdminNote {
   targetSubscriptionIssue SubscriptionIssue? @relation(fields: [targetSubscriptionIssueId], references: [id])
 }
 
+// Each admin bootstrap secret can create one admin. Stores a SHA-256 hash of the secret, never the secret.
+model AdminBootstrapUse {
+  id         String   @id @default(cuid())
+  secretHash String   @unique
+  adminId    String
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+}
+
 model AdminAuditLog {
   id           String   @id @default(cuid())
   adminId      String
