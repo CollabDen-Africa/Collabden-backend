@@ -36,6 +36,9 @@ JWT_AUDIENCE="collabden-web"
 # Optional; 0-60 seconds only. Defaults to 30.
 JWT_CLOCK_TOLERANCE_SECONDS="30"
 
+# Admin bootstrap (leave unset; see "Creating admins")
+# ADMIN_BOOTSTRAP_SECRET=""
+
 # Email (Resend)
 RESEND_API_KEY="re_xxxxxxxxxxxxxxxx"
 
@@ -90,6 +93,18 @@ OAuth flow: Google callback → Google ID-token verification → user lookup/cre
 User and admin JWTs are intentionally distinct. Tokens are signed with `HS256`, include issuer/audience and UTC NumericDate claims (`iat`, `nbf`, `exp`), and may only differ from verifier time by `JWT_CLOCK_TOLERANCE_SECONDS`. Tokens issued before the JWT claim/type policy was introduced require a new login.
 
 Do not log, persist, or expose OAuth authorization codes or bearer tokens. The frontend should consume the redirect token immediately in memory and then use it only in the `Authorization` header.
+
+# Creating admins
+Admins are separate accounts from platform users (`AdminUser`) and log in at `/api/v1/admin/auth/login`.
+
+- **From the admin panel / API:** an admin with the `admins.create` permission (SUPER_ADMIN always has it) calls `POST /api/v1/admin/users`.
+- **From a terminal with database access:** `node src/scripts/createAdminUser.js <email> [role]` (role defaults to SUPER_ADMIN; the password is asked for).
+- **With no admin able to log in and no database access:** the one-time bootstrap endpoint.
+  1. Set `ADMIN_BOOTSTRAP_SECRET` on the server to a random value of at least 32 characters (e.g. `openssl rand -hex 32`) and redeploy/restart.
+  2. `POST /api/v1/admin/bootstrap` with header `X-Bootstrap-Secret: <secret>` and body `{ "email": "...", "password": "..." }` (min 12 characters; `role` defaults to SUPER_ADMIN).
+  3. Remove `ADMIN_BOOTSTRAP_SECRET`. A secret only ever creates one admin, and the endpoint returns 404 while the variable is unset.
+
+  New admins have 2FA on (codes go to their email) and every creation is in the admin audit log.
 
 # Prisma Workflow
 Every time you change the schema:

@@ -17,6 +17,8 @@ const {
 const { adminMiddleware } = require("../../../middleware/admin.middleware");
 const { checkPermission } = require("../../../middleware/checkPermission.middleware");
 const { ADMIN_PERMISSIONS } = require("../../../config/constants");
+const { createAdminSchema } = require("../../../schemas/adminUser.schema");
+const validateRequest = require("../../../middleware/validateRequest");
 
 const router = Router();
 
@@ -142,12 +144,55 @@ router.post("/all-users/:id/moderate",
  * /api/v1/admin/users:
  *   post:
  *     summary: Create a new admin user
+ *     description: |
+ *       Needs the `admins.create` permission (SUPER_ADMIN always has it). The new admin
+ *       has 2FA on and the creation is recorded in the admin audit log. Admins are separate
+ *       accounts from platform users and log in at `/api/v1/admin/auth/login`.
  *     tags: [Admin Management]
  *     security:
  *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [email, password, role]
+ *             properties:
+ *               email:
+ *                 type: string
+ *                 format: email
+ *               password:
+ *                 type: string
+ *                 minLength: 12
+ *               role:
+ *                 type: string
+ *                 enum: [SUPER_ADMIN, SUPPORT_ADMIN, FINANCE_ADMIN, VERIFICATION_ADMIN, MARKETPLACE_MODERATOR]
+ *           example:
+ *             email: "support@example.com"
+ *             password: "a-long-unique-password"
+ *             role: "SUPPORT_ADMIN"
+ *     responses:
+ *       201:
+ *         description: Admin created
+ *         content:
+ *           application/json:
+ *             example:
+ *               id: "cm4admin456"
+ *               email: "support@example.com"
+ *               role: "SUPPORT_ADMIN"
+ *               accountStatus: "ACTIVE"
+ *               createdAt: "2026-12-15T10:00:00.000Z"
+ *       400:
+ *         $ref: '#/components/responses/ValidationFailed'
+ *       403:
+ *         description: Missing the admins.create permission
+ *       409:
+ *         description: An admin with this email already exists
  */
 router.post("/",
   checkPermission(ADMIN_PERMISSIONS.ADMINS_CREATE),
+  validateRequest(createAdminSchema),
   createAdminController
 );
 
