@@ -914,6 +914,14 @@ const updateProjectService = async (projectId, userId, updateData) => {
 
   // If being opened to collaborators for the first time (or re-opened), enforce rules
   if (updateData.openToCollaborators === true) {
+    if (project.moderationStatus && project.moderationStatus !== "ACTIVE") {
+      const error = new Error(
+        "This project was moderated and can't be opened to collaborators. Contact support if you think this is a mistake."
+      );
+      error.status = 403;
+      error.code = "PROJECT_MODERATED";
+      throw error;
+    }
     const [generalSettings, marketplaceSettings] = await Promise.all([
       getPlatformGeneralSettings(),
       getPlatformMarketplaceSettings(),
@@ -1421,6 +1429,8 @@ const getMarketplaceProjectsService = async (userId, filters = {}) => {
     isDeleted: false,
     visibility: "PUBLIC",
     openToCollaborators: true,
+    // Hidden/removed/restricted by moderation: never listed publicly.
+    moderationStatus: "ACTIVE",
     AND: buildMarketplaceConditions(filters),
   };
 
@@ -1520,32 +1530,16 @@ const getMarketplaceProjectSummaryService = async (projectId) => {
   return withDeadline({ ...project, owner: withCardDisplayName(project.owner) });
 };
 
-const reportProjectService = async (projectId, reporterId, reportData) => {
-  const { reason, description } = reportData;
-
-  if (!reason) {
-    throw new Error("A reason must be provided to report a project.");
-  }
-
-  const project = await prisma.project.findUnique({
-    where: { id: projectId },
+// Kept for POST /projects/:id/report; same rules as POST /api/v1/reports.
+const reportProjectService = async (projectId, reporterId, reportData = {}) => {
+  const { createReport } = require("../../users/services/userReports.service");
+  return createReport(reporterId, {
+    targetType: "PROJECT",
+    targetId: projectId,
+    category: reportData.category,
+    reason: reportData.reason,
+    description: reportData.description,
   });
-
-  if (!project || project.isDeleted) {
-    throw new Error("Project not found.");
-  }
-
-  const report = await prisma.report.create({
-    data: {
-      projectId,
-      reporterId,
-      reason,
-      description,
-      status: "OPEN",
-    },
-  });
-
-  return report;
 };
 
 module.exports = {

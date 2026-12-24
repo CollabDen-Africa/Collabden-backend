@@ -1,7 +1,30 @@
 const prisma = require("../../../config/prismaClient");
-const { createNotification } = require("../../notifications/services/notification.service");
+const { notifySafely } = require("../../notifications/services/notification.service");
 const { SUPPORT_AUDIT_ACTIONS } = require("../../../config/constants");
 const { buildRawWhereClause } = require("../../../helpers/rawQueryHelpers");
+const { notFound, badRequest, conflict } = require("../../../helpers/appError");
+
+// First-response target: a ticket still open past this with no public admin reply is an SLA breach.
+const SLA_FIRST_RESPONSE_HOURS = 4;
+const TICKET_PRIORITIES = ["LOW", "MEDIUM", "HIGH", "URGENT"];
+
+/** Open tickets past the first-response target with no public admin reply. */
+const slaBreachWhere = (now = new Date()) => ({
+  status: { in: ["OPEN", "IN_PROGRESS"] },
+  firstResponseAt: null,
+  createdAt: { lt: new Date(now.getTime() - SLA_FIRST_RESPONSE_HOURS * 60 * 60 * 1000) },
+});
+
+/** Who sent a ticket message: the admin, or the ticket owner (adminId null). */
+const mapTicketMessage = (m, ticketUser) => ({
+  ...m,
+  senderType: m.adminId ? "ADMIN" : "USER",
+  senderId: m.adminId || m.userId || ticketUser?.id || null,
+  senderName: m.adminId
+    ? m.admin?.email ?? null
+    : m.user?.displayName || ticketUser?.displayName || [ticketUser?.firstName, ticketUser?.lastName].filter(Boolean).join(" ") || ticketUser?.email || null,
+  sender: m.adminId ? m.admin : m.user || ticketUser || null,
+});
 
 
 const logSupportAudit = async (ticketId, adminId, action, details = {}, tx = prisma) => {
@@ -28,11 +51,14 @@ const getSupportTickets = async (filters = {}) => {
     search,
     status,
     category,
+    priority,
     assignedAdminId,
+    slaBreached,
     dateFrom,
     dateTo,
     sortBy = "createdAt",
     sortOrder = "desc",
+    viewerAdminId,
   } = filters;
 
   const pageNum = parseInt(page) || 1;
@@ -75,10 +101,19 @@ const getSupportTickets = async (filters = {}) => {
   if (category && category !== "All") {
     where.category = category;
   }
+  if (priority && priority !== "All") {
+    const priorities = String(priority).split(",").map((p) => p.trim().toUpperCase()).filter((p) => TICKET_PRIORITIES.includes(p));
+    if (priorities.length) where.priority = { in: priorities };
+  }
+  if (slaBreached === "true" || slaBreached === true) {
+    Object.assign(where, slaBreachWhere());
+  }
 
   if (assignedAdminId && assignedAdminId !== "All") {
     if (assignedAdminId === "unassigned") {
       where.assignedAdminId = null;
+    } else if (assignedAdminId === "me") {
+      where.assignedAdminId = viewerAdminId || "__none__";
     } else {
       where.assignedAdminId = assignedAdminId;
     }
@@ -90,7 +125,7 @@ const getSupportTickets = async (filters = {}) => {
     if (dateTo) where.createdAt.lte = new Date(dateTo);
   }
 
-  const allowedSortFields = ["createdAt", "updatedAt", "status", "category", "subject"];
+  const allowedSortFields = ["createdAt", "updatedAt", "status", "category", "subject", "priority"];
   const sortField = allowedSortFields.includes(sortBy) ? sortBy : "createdAt";
 
   const [total, tickets] = await Promise.all([
@@ -124,31 +159,10 @@ const getSupportTickets = async (filters = {}) => {
     }),
   ]);
 
-  const [
-    totalCount,
-    openCount,
-    inProgressCount,
-    resolvedCount,
-    closedCount,
-    unassignedCount,
-  ] = await Promise.all([
-    prisma.supportTicket.count(),
-    prisma.supportTicket.count({ where: { status: "OPEN" } }),
-    prisma.supportTicket.count({ where: { status: "IN_PROGRESS" } }),
-    prisma.supportTicket.count({ where: { status: "RESOLVED" } }),
-    prisma.supportTicket.count({ where: { status: "CLOSED" } }),
-    prisma.supportTicket.count({ where: { assignedAdminId: null } }),
-  ]);
+  const summary = await getSupportTicketsSummary(viewerAdminId);
 
   return {
-    summary: {
-      totalCount,
-      openCount,
-      inProgressCount,
-      resolvedCount,
-      closedCount,
-      unassignedCount,
-    },
+    summary,
     tickets,
     total,
     page: pageNum,
@@ -195,6 +209,7 @@ const getSupportTicketById = async (ticketId) => {
         orderBy: { createdAt: "asc" },
         include: {
           admin: { select: { id: true, email: true, role: true } },
+          user: { select: { id: true, email: true, displayName: true, avatarUrl: true } },
         },
       },
       auditLogs: {
@@ -207,47 +222,60 @@ const getSupportTicketById = async (ticketId) => {
   });
 
   if (!ticket) {
-    throw new Error("Support ticket not found");
+    throw notFound("Support ticket not found", "TICKET_NOT_FOUND");
   }
 
-  return ticket;
+  const now = new Date();
+  return {
+    ...ticket,
+    // The original request text is `message`; files the user attached are `attachments`.
+    description: ticket.message,
+    attachments: Array.isArray(ticket.attachments) ? ticket.attachments : [],
+    // Tickets do not store links to escrows, payments, projects or agreements.
+    linkedRecords: [],
+    messages: ticket.messages.map((m) => mapTicketMessage(m, ticket.user)),
+    slaBreached:
+      ["OPEN", "IN_PROGRESS"].includes(ticket.status) &&
+      !ticket.firstResponseAt &&
+      now - ticket.createdAt > SLA_FIRST_RESPONSE_HOURS * 60 * 60 * 1000,
+  };
 };
 
 
-const getSupportTicketsSummary = async () => {
-  const [
-    totalCount,
-    openCount,
-    inProgressCount,
-    resolvedCount,
-    closedCount,
-    unassignedCount,
-    categoryCounts,
-  ] = await Promise.all([
-    prisma.supportTicket.count(),
-    prisma.supportTicket.count({ where: { status: "OPEN" } }),
-    prisma.supportTicket.count({ where: { status: "IN_PROGRESS" } }),
-    prisma.supportTicket.count({ where: { status: "RESOLVED" } }),
-    prisma.supportTicket.count({ where: { status: "CLOSED" } }),
-    prisma.supportTicket.count({ where: { assignedAdminId: null } }),
-    prisma.supportTicket.groupBy({
-      by: ["category"],
-      _count: { id: true },
-    }),
+const getSupportTicketsSummary = async (viewerAdminId = null) => {
+  const [statusGroups, priorityGroups, categoryCounts, unassignedCount, slaBreachCount, assignedToMe] = await Promise.all([
+    prisma.supportTicket.groupBy({ by: ["status"], _count: { _all: true } }),
+    prisma.supportTicket.groupBy({ by: ["priority"], where: { status: { in: ["OPEN", "IN_PROGRESS"] } }, _count: { _all: true } }),
+    prisma.supportTicket.groupBy({ by: ["category"], _count: { id: true } }),
+    prisma.supportTicket.count({ where: { assignedAdminId: null, status: { in: ["OPEN", "IN_PROGRESS"] } } }),
+    prisma.supportTicket.count({ where: slaBreachWhere() }),
+    viewerAdminId
+      ? prisma.supportTicket.count({ where: { assignedAdminId: viewerAdminId, status: { in: ["OPEN", "IN_PROGRESS"] } } })
+      : 0,
   ]);
 
+  const byStatus = Object.fromEntries(statusGroups.map((g) => [g.status, g._count._all]));
   const byCategory = categoryCounts.reduce((acc, entry) => {
     acc[entry.category] = entry._count.id;
     return acc;
   }, {});
+  const openByPriority = Object.fromEntries(TICKET_PRIORITIES.map((p) => [p, 0]));
+  for (const g of priorityGroups) openByPriority[g.priority] = g._count._all;
 
   return {
-    totalCount,
-    openCount,
-    inProgressCount,
-    resolvedCount,
-    closedCount,
+    totalCount: statusGroups.reduce((sum, g) => sum + g._count._all, 0),
+    openCount: byStatus.OPEN || 0,
+    inProgressCount: byStatus.IN_PROGRESS || 0,
+    resolvedCount: byStatus.RESOLVED || 0,
+    closedCount: byStatus.CLOSED || 0,
+    // Same definition the dashboard uses: OPEN + IN_PROGRESS.
+    needsAttentionCount: (byStatus.OPEN || 0) + (byStatus.IN_PROGRESS || 0),
+    // Unassigned among tickets still needing attention.
     unassignedCount,
+    assignedToMeCount: assignedToMe,
+    slaBreachCount,
+    slaFirstResponseHours: SLA_FIRST_RESPONSE_HOURS,
+    openByPriority,
     byCategory,
   };
 };
@@ -260,7 +288,7 @@ const getSupportTicketsSummary = async () => {
  */
 const sendMessage = async (ticketId, adminId, { message, isInternal = false }) => {
   if (!message || !message.trim()) {
-    throw new Error("Message content is required");
+    throw badRequest("Message content is required", "MESSAGE_REQUIRED");
   }
 
   const ticket = await prisma.supportTicket.findUnique({
@@ -271,7 +299,7 @@ const sendMessage = async (ticketId, adminId, { message, isInternal = false }) =
   });
 
   if (!ticket) {
-    throw new Error("Support ticket not found");
+    throw notFound("Support ticket not found", "TICKET_NOT_FOUND");
   }
 
   const result = await prisma.$transaction(async (tx) => {
@@ -320,19 +348,19 @@ const sendMessage = async (ticketId, adminId, { message, isInternal = false }) =
       tx
     );
 
-    // 5. Notify the user — only for user-facing replies, not internal notes
-    if (!isInternal) {
-      await createNotification({
-        userId: ticket.userId,
-        title: "Support ticket update",
-        message: `An administrator has responded to your support request: "${ticket.subject}"`,
-        type: "SUPPORT_TICKET_REPLY",
-        link: `/support/tickets/${ticketId}`,
-      });
-    }
-
     return newMessage;
   });
+
+  // Notify the user after the commit — only for user-facing replies, not internal notes
+  if (!isInternal) {
+    await notifySafely({
+      userId: ticket.userId,
+      title: "Support ticket update",
+      message: `An administrator has responded to your support request: "${ticket.subject}"`,
+      type: "SUPPORT_TICKET_REPLY",
+      link: `/support/tickets/${ticketId}`,
+    });
+  }
 
   return result;
 };
@@ -361,7 +389,7 @@ const getConversationHistory = async (ticketId, { includeInternal = true } = {})
   });
 
   if (!ticket) {
-    throw new Error("Support ticket not found");
+    throw notFound("Support ticket not found", "TICKET_NOT_FOUND");
   }
 
   const where = { ticketId };
@@ -369,17 +397,20 @@ const getConversationHistory = async (ticketId, { includeInternal = true } = {})
     where.isInternal = false;
   }
 
-  const messages = await prisma.supportTicketMessage.findMany({
+  const rawMessages = await prisma.supportTicketMessage.findMany({
     where,
     orderBy: { createdAt: "asc" },
     include: {
       admin: { select: { id: true, email: true, role: true } },
+      user: { select: { id: true, email: true, displayName: true, avatarUrl: true } },
     },
   });
+  const messages = rawMessages.map((m) => mapTicketMessage(m, ticket.user));
 
   return {
     ticket,
     messages,
+    userMessages: messages.filter((m) => m.senderType === "USER").length,
     totalMessages: messages.length,
     internalNotes: messages.filter((m) => m.isInternal).length,
     responses: messages.filter((m) => !m.isInternal).length,
@@ -501,7 +532,7 @@ const getResolutionRecord = async (ticketId) => {
   });
 
   if (!ticket) {
-    throw new Error("Support ticket not found");
+    throw notFound("Support ticket not found", "TICKET_NOT_FOUND");
   }
 
   const responseTimeMinutes =
@@ -760,7 +791,13 @@ const getSupportAuditHistory = async (filters = {}) => {
   const where = {};
   if (ticketId) where.ticketId = ticketId;
   if (adminId) where.adminId = adminId;
-  if (action) where.action = { contains: action, mode: "insensitive" };
+  // action: one or more exact SUPPORT_AUDIT_ACTIONS values (comma-separated).
+  // Anything else falls back to a partial match for older clients.
+  if (action) {
+    const actions = String(action).split(",").map((a) => a.trim().toUpperCase()).filter(Boolean);
+    const known = actions.filter((a) => Object.values(SUPPORT_AUDIT_ACTIONS).includes(a));
+    where.action = known.length === actions.length ? { in: known } : { contains: action, mode: "insensitive" };
+  }
   if (dateFrom || dateTo) {
     where.createdAt = {};
     if (dateFrom) where.createdAt.gte = new Date(dateFrom);
@@ -807,7 +844,7 @@ const assignTicket = async (ticketId, actingAdminId, { assignedAdminId }) => {
   });
 
   if (!ticket) {
-    throw new Error("Support ticket not found");
+    throw notFound("Support ticket not found", "TICKET_NOT_FOUND");
   }
 
   const previousAdminId = ticket.assignedAdminId;
@@ -831,15 +868,13 @@ const assignTicket = async (ticketId, actingAdminId, { assignedAdminId }) => {
       select: { id: true, email: true, role: true },
     });
     if (!targetAdmin) {
-      throw new Error("Target admin not found");
+      throw notFound("Target admin not found", "ADMIN_NOT_FOUND");
     }
   }
 
   const result = await prisma.$transaction(async (tx) => {
+    // Assigning is not a response to the user: firstResponseAt is set only by a public reply.
     const updateData = { assignedAdminId };
-    if (!ticket.firstResponseAt && !isUnassigning) {
-      updateData.firstResponseAt = new Date();
-    }
 
     const updated = await tx.supportTicket.update({
       where: { id: ticketId },
@@ -863,18 +898,18 @@ const assignTicket = async (ticketId, actingAdminId, { assignedAdminId }) => {
       tx
     );
 
-    if (!isUnassigning) {
-      await createNotification({
-        userId: ticket.userId,
-        title: "Support request assigned",
-        message: `Your support request "${ticket.subject}" has been assigned to an administrator and is being handled.`,
-        type: "SUPPORT_TICKET_ASSIGNED",
-        link: `/support/tickets/${ticketId}`,
-      });
-    }
-
     return updated;
   });
+
+  if (!isUnassigning) {
+    await notifySafely({
+      userId: ticket.userId,
+      title: "Support request assigned",
+      message: `Your support request "${ticket.subject}" has been assigned to an administrator and is being handled.`,
+      type: "SUPPORT_TICKET_ASSIGNED",
+      link: `/support/tickets/${ticketId}`,
+    });
+  }
 
   return result;
 };
@@ -903,13 +938,13 @@ const updateTicketStatus = async (ticketId, actingAdminId, { status, resolution 
   });
 
   if (!ticket) {
-    throw new Error("Support ticket not found");
+    throw notFound("Support ticket not found", "TICKET_NOT_FOUND");
   }
 
   const previousStatus = ticket.status;
 
   if (previousStatus === status) {
-    throw new Error(`Ticket is already in ${status} status`);
+    throw conflict(`Ticket is already in ${status} status`, "NO_CHANGE");
   }
 
   // Enforce valid transitions
@@ -922,8 +957,10 @@ const updateTicketStatus = async (ticketId, actingAdminId, { status, resolution 
 
   const allowed = ALLOWED_TRANSITIONS[previousStatus] ?? [];
   if (!allowed.includes(status)) {
-    throw new Error(
-      `Invalid status transition from ${previousStatus} to ${status}. Allowed: ${allowed.join(", ") || "none"}`
+    throw conflict(
+      `Invalid status transition from ${previousStatus} to ${status}. Allowed: ${allowed.join(", ") || "none"}`,
+      "INVALID_TRANSITION",
+      { allowedTransitions: allowed }
     );
   }
 
@@ -932,7 +969,7 @@ const updateTicketStatus = async (ticketId, actingAdminId, { status, resolution 
 
   if (status === "RESOLVED") {
     if (!resolution || !resolution.trim()) {
-      throw new Error("A resolution summary is required when marking a ticket as RESOLVED");
+      throw badRequest("A resolution summary is required when marking a ticket as RESOLVED", "RESOLUTION_REQUIRED");
     }
     updateData.resolution = resolution.trim();
     updateData.resolvedAt = now;
@@ -944,10 +981,6 @@ const updateTicketStatus = async (ticketId, actingAdminId, { status, resolution 
       updateData.resolvedAt = now;
     }
   }
-  if (!ticket.firstResponseAt) {
-    updateData.firstResponseAt = now;
-  }
-
   const result = await prisma.$transaction(async (tx) => {
     const updated = await tx.supportTicket.update({
       where: { id: ticketId },
@@ -972,21 +1005,60 @@ const updateTicketStatus = async (ticketId, actingAdminId, { status, resolution 
       tx
     );
 
-    const notifyMsg = STATUS_NOTIFICATION_MESSAGES[status];
-    await createNotification({
-      userId: ticket.userId,
-      title: `Support request ${status.toLowerCase().replace("_", " ")}`,
-      message: notifyMsg(ticket.subject),
-      type: "SUPPORT_TICKET_STATUS_UPDATED",
-      link: `/support/tickets/${ticketId}`,
-    });
-
     return updated;
+  });
+
+  const notifyMsg = STATUS_NOTIFICATION_MESSAGES[status];
+  await notifySafely({
+    userId: ticket.userId,
+    title: `Support request ${status.toLowerCase().replace("_", " ")}`,
+    message: notifyMsg(ticket.subject),
+    type: "SUPPORT_TICKET_STATUS_UPDATED",
+    link: `/support/tickets/${ticketId}`,
   });
 
   return result;
 };
 
+
+/** Change a ticket's priority (LOW, MEDIUM, HIGH, URGENT) and audit it. */
+const updateTicketPriority = async (ticketId, actingAdminId, { priority }) => {
+  const ticket = await prisma.supportTicket.findUnique({ where: { id: ticketId }, select: { id: true, priority: true } });
+  if (!ticket) throw notFound("Support ticket not found", "TICKET_NOT_FOUND");
+  if (ticket.priority === priority) {
+    throw conflict(`Ticket priority is already ${priority}`, "NO_CHANGE");
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.supportTicket.update({
+      where: { id: ticketId },
+      data: { priority },
+      include: { assignedAdmin: { select: { id: true, email: true, role: true } } },
+    });
+    await logSupportAudit(
+      ticketId,
+      actingAdminId,
+      SUPPORT_AUDIT_ACTIONS.PRIORITY_CHANGED,
+      { previousPriority: ticket.priority, newPriority: priority },
+      tx
+    );
+    return updated;
+  });
+};
+
+/** Active admins for the assignee filter and assign modal (support_tickets.view). */
+const getSupportAssignees = async () => {
+  const [admins, roleConfigs] = await Promise.all([
+    prisma.adminUser.findMany({
+      where: { accountStatus: "ACTIVE" },
+      select: { id: true, email: true, role: true },
+      orderBy: { email: "asc" },
+    }),
+    prisma.adminRoleConfig.findMany({ select: { role: true, permissions: true } }),
+  ]);
+  const managers = new Set(roleConfigs.filter((c) => c.permissions.includes("support_tickets.manage")).map((c) => c.role));
+  return admins.map((a) => ({ ...a, canManageTickets: a.role === "SUPER_ADMIN" || managers.has(a.role) }));
+};
 
 const updateTicketCategory = async (ticketId, actingAdminId, { category }) => {
   const ticket = await prisma.supportTicket.findUnique({
@@ -995,13 +1067,13 @@ const updateTicketCategory = async (ticketId, actingAdminId, { category }) => {
   });
 
   if (!ticket) {
-    throw new Error("Support ticket not found");
+    throw notFound("Support ticket not found", "TICKET_NOT_FOUND");
   }
 
   const previousCategory = ticket.category;
 
   if (previousCategory === category) {
-    throw new Error(`Ticket category is already set to ${category}`);
+    throw conflict(`Ticket category is already set to ${category}`, "NO_CHANGE");
   }
 
   const result = await prisma.$transaction(async (tx) => {
@@ -1037,6 +1109,10 @@ const updateTicketCategory = async (ticketId, actingAdminId, { category }) => {
 };
 
 module.exports = {
+  updateTicketPriority,
+  getSupportAssignees,
+  SLA_FIRST_RESPONSE_HOURS,
+  TICKET_PRIORITIES,
   getSupportTickets,
   getSupportTicketById,
   getSupportTicketsSummary,

@@ -17,6 +17,20 @@ const createNotification = async ({ userId, title, message, type, link }) => {
 };
 
 /**
+ * Create a notification without ever throwing. Call it after the database
+ * transaction that changed state has committed, so a failed notification
+ * cannot roll the change back or turn a successful request into a 500.
+ */
+const notifySafely = async (payload) => {
+  try {
+    return await createNotification(payload);
+  } catch (error) {
+    console.error(`Failed to create ${payload?.type} notification:`, error.message);
+    return null;
+  }
+};
+
+/**
  * Get all notifications for a user, ordered by most recent first.
  */
 const getUserNotifications = async (userId) => {
@@ -79,6 +93,7 @@ const clearNotifications = async (userId, { ids, all }) => {
 
 module.exports = {
   createNotification,
+  notifySafely,
   getUserNotifications,
   markAsRead,
   markAllAsRead,

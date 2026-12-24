@@ -1,5 +1,5 @@
 const prisma = require("../../../config/prismaClient");
-const { createNotification } = require("../../notifications/services/notification.service");
+const { notifySafely } = require("../../notifications/services/notification.service");
 const { containsInsensitive } = require("../../../helpers/likePattern");
 const { listFeatureRequests } = require("../../feedback/services/featureRequest.service");
 
@@ -99,7 +99,7 @@ const updateFeatureRequest = async (id, { status, adminNote }) => {
 
   if (status && status !== existing.status) {
     const note = updated.adminNote ? ` Note from the team: ${updated.adminNote}` : "";
-    await createNotification({
+    await notifySafely({
       userId: existing.userId,
       title: "Feature Request Update",
       message: `Your feature request "${existing.title}" is now ${STATUS_LABELS[status]}.${note}`,

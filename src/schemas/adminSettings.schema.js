@@ -1,5 +1,22 @@
 const { z } = require("zod");
 
+// Optional explanation stored on every audit row of the request.
+const reason = z.string().trim().max(500, "reason can be at most 500 characters").optional();
+
+// IANA time zone names (e.g. "Africa/Lagos"), plus "UTC".
+const IANA_TIMEZONES = new Set(["UTC", ...(Intl.supportedValuesOf ? Intl.supportedValuesOf("timeZone") : [])]);
+const isValidTimezone = (tz) => {
+  if (IANA_TIMEZONES.has(tz)) return true;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return tz.includes("/") || tz === "UTC";
+  } catch {
+    return false;
+  }
+};
+
+const DATE_FORMATS = ["DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD", "DD MMM YYYY", "MMM DD, YYYY"];
+
 const adminSettingsSchema = z.object({
   // Account Registration Requirements
   phoneRequiredAtSignUp: z.boolean().optional(),
@@ -29,6 +46,7 @@ const adminSettingsSchema = z.object({
   accountLockDuration: z.enum(["15", "30", "60", "1440"]).optional(),
   allowAdminsToSuspend: z.boolean().optional(),
   autoFlagUnusualActivity: z.boolean().optional(),
+  reason,
 });
 
 const getSettingsAuditQuerySchema = z.object({
@@ -51,16 +69,23 @@ const generalSettingsSchema = z.object({
     .regex(/^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/, { message: "primaryColor must be a valid hex color (e.g. #2563EB)." })
     .optional(),
   logoUrl: z.string().url({ message: "logoUrl must be a valid URL." }).optional().nullable(),
+  tagline: z.string().trim().max(200).optional().nullable(),
+  platformWebsite: z.string().url({ message: "platformWebsite must be a valid URL." }).optional().nullable(),
+  dateFormat: z.enum(DATE_FORMATS, { error: `dateFormat must be one of ${DATE_FORMATS.join(", ")}` }).optional(),
 
   // Platform Preferences
   defaultLanguage: z.string().min(2).max(10).optional(),
   defaultCurrency: z.enum(["NGN", "USD", "GBP", "EUR", "KES", "GHS"]).optional(),
-  timezone: z.string().min(1).optional(),
+  timezone: z
+    .string()
+    .refine(isValidTimezone, { message: "timezone must be an IANA time zone name, e.g. Africa/Lagos or UTC" })
+    .optional(),
 
   // General Features
   allowNewRegistrations: z.boolean().optional(),
   maintenanceMode: z.boolean().optional(),
   enableMarketplace: z.boolean().optional(),
+  reason,
 });
 
 const notificationSettingsSchema = z.object({
@@ -90,13 +115,17 @@ const notificationSettingsSchema = z.object({
   activeAnnouncementTitle:    z.string().max(200).optional().nullable(),
   activeAnnouncementBody:     z.string().max(2000).optional().nullable(),
   activeAnnouncementType:     z.enum(["info", "warning", "critical"]).optional(),
+  reason,
 });
 
 const publishAnnouncementSchema = z.object({
   title:   z.string().min(1, "Title is required.").max(200),
   body:    z.string().min(1, "Body is required.").max(2000),
   type:    z.enum(["info", "warning", "critical"]).default("info"),
+  reason,
 });
+
+const clearAnnouncementSchema = z.object({ reason });
 
 const marketplaceSettingsSchema = z.object({
   // Marketplace Availability
@@ -127,7 +156,39 @@ const marketplaceSettingsSchema = z.object({
   searchResultsPerPage:      z.number().int().min(5).max(100).optional(),
   enableLocationBasedSearch: z.boolean().optional(),
   enableSkillBasedSearch:    z.boolean().optional(),
+  reason,
 });
+
+const percent = z.coerce.number().min(0, "Must be 0 or more").max(100, "Must be at most 100");
+const money = z.coerce.number().min(0, "Must be 0 or more").max(1_000_000_000);
+
+const paymentSettingsSchema = z
+  .object({
+    // Fees (percent of the amount; 0 = not charged)
+    platformFeePercent: percent.optional(),
+    escrowProcessingFeePercent: percent.optional(),
+    disputeFeeAmount: money.optional(),
+
+    // Withdrawals
+    minWithdrawalAmount: money.optional(),
+    maxWithdrawalAmount: money.nullable().optional(),
+    dailyWithdrawalLimit: money.nullable().optional(),
+    withdrawalApprovalThreshold: money.nullable().optional(),
+    withdrawalProcessingTime: z.string().trim().min(1).max(100).optional(),
+    newSellerPayoutHoldDays: z.coerce.number().int().min(0).max(90).optional(),
+
+    // Payment methods
+    cardPaymentsEnabled: z.boolean().optional(),
+    bankTransferPaymentsEnabled: z.boolean().optional(),
+    ussdPaymentsEnabled: z.boolean().optional(),
+    walletPaymentsEnabled: z.boolean().optional(),
+
+    reason,
+  })
+  .refine(
+    (v) => v.maxWithdrawalAmount == null || v.minWithdrawalAmount == null || v.maxWithdrawalAmount >= v.minWithdrawalAmount,
+    { message: "maxWithdrawalAmount must be at least minWithdrawalAmount" }
+  );
 
 module.exports = {
   adminSettingsSchema,
@@ -136,4 +197,7 @@ module.exports = {
   notificationSettingsSchema,
   publishAnnouncementSchema,
   marketplaceSettingsSchema,
+  paymentSettingsSchema,
+  clearAnnouncementSchema,
+  DATE_FORMATS,
 };

@@ -1,6 +1,30 @@
 const prisma = require('../config/prismaClient');
 
 /**
+ * Whether an admin holds a permission. SUPER_ADMIN holds every permission.
+ * Accepts a preloaded role config to avoid repeated lookups.
+ */
+const adminHasPermission = async (admin, permission, roleConfig) => {
+  if (!admin) return false;
+  if (admin.role === 'SUPER_ADMIN') return true;
+  const config = roleConfig !== undefined
+    ? roleConfig
+    : await prisma.adminRoleConfig.findUnique({ where: { role: admin.role } });
+  return Boolean(config?.permissions?.includes(permission));
+};
+
+/** All permissions an admin holds (SUPER_ADMIN: every known permission). */
+const getAdminPermissions = async (admin) => {
+  if (!admin) return [];
+  if (admin.role === 'SUPER_ADMIN') {
+    const { ADMIN_PERMISSIONS } = require('../config/constants');
+    return Object.values(ADMIN_PERMISSIONS);
+  }
+  const config = await prisma.adminRoleConfig.findUnique({ where: { role: admin.role } });
+  return config?.permissions || [];
+};
+
+/**
  * SUPER_ADMIN always has full access — no permission check needed
  * 
  * @param {string} requiredPermission
@@ -24,7 +48,9 @@ const checkPermission = (requiredPermission) => async (req, res, next) => {
 
     if (!roleConfig || !roleConfig.permissions.includes(requiredPermission)) {
       return res.status(403).json({
+        error: "You do not have the required permission for this action",
         message: "Forbidden: You do not have the required permission for this action",
+        code: "FORBIDDEN",
         requiredPermission
       });
     }
@@ -36,4 +62,4 @@ const checkPermission = (requiredPermission) => async (req, res, next) => {
   }
 };
 
-module.exports = { checkPermission };
+module.exports = { checkPermission, adminHasPermission, getAdminPermissions };

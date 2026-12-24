@@ -556,6 +556,7 @@ const getEscrowStatus = async (projectId, userId) => {
     approved: escrow.milestones.filter((m) => m.status === "APPROVED").length,
     released: escrow.milestones.filter((m) => m.status === "PAYMENT_RELEASED").length,
     disputed: escrow.milestones.filter((m) => m.status === "DISPUTED").length,
+    refunded: escrow.milestones.filter((m) => m.status === "REFUNDED").length,
   };
 
   return {
@@ -564,7 +565,9 @@ const getEscrowStatus = async (projectId, userId) => {
     totalAmount: escrow.totalAmount,
     fundedAmount: escrow.fundedAmount,
     releasedAmount: escrow.releasedAmount,
-    remainingAmount: Number(escrow.fundedAmount) - Number(escrow.releasedAmount),
+    refundedAmount: escrow.refundedAmount,
+    remainingAmount:
+      Number(escrow.fundedAmount) - Number(escrow.releasedAmount) - Number(escrow.refundedAmount || 0),
     reviewPeriodDays: escrow.reviewPeriodDays,
     fundingDeadline: escrow.fundingDeadline,
     fundingDeadlineInfo: escrow.fundingDeadlineInfo,

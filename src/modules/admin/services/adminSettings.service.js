@@ -4,7 +4,9 @@ const {
   invalidatePlatformUserSettingsCache,
   invalidatePlatformGeneralSettingsCache,
   invalidatePlatformMarketplaceSettingsCache,
+  invalidatePlatformPaymentSettingsCache,
 } = require("../../../services/platformSettings.service");
+const { conflict } = require("../../../helpers/appError");
 
 /**
  * Get current platform settings
@@ -24,28 +26,35 @@ const getUserAccountSettings = async () => {
 };
 
 /**
- * Update platform settings and log audit trail
+ * Update one settings group (a singleton row) and write the audit trail:
+ * one AdminAuditLog row for the request and one SettingsAuditLog row per
+ * changed field, all carrying the optional `reason`. Values are compared as
+ * strings in every group. Returns { settings, changedFields, significantChanges }.
  */
-const updateUserAccountSettings = async (data, auditContext = {}) => {
-  const currentSettings = await getUserAccountSettings();
+const updateSettingsGroup = async ({
+  model,
+  getCurrent,
+  data,
+  auditAction,
+  defaultCategory,
+  significantKeys = [],
+  invalidate,
+  auditContext = {},
+}) => {
+  const { reason, ...fields } = data;
+  const currentSettings = await getCurrent();
+  const cleanReason = reason ? String(reason).trim() || null : null;
 
   const result = await prisma.$transaction(async (tx) => {
-    const updatedSettings = await tx.platformUserSettings.update({
+    const updatedSettings = await tx[model].update({
       where: { id: "singleton" },
-      data: {
-        ...data,
-        updatedBy: auditContext.performedBy || null,
-      },
+      data: { ...fields, updatedBy: auditContext.performedBy || null },
     });
 
-    // Determine what changed for the audit log
     const changedFields = {};
-    for (const key of Object.keys(data)) {
-      if (currentSettings[key] !== updatedSettings[key]) {
-        changedFields[key] = {
-          old: currentSettings[key],
-          new: updatedSettings[key],
-        };
+    for (const key of Object.keys(fields)) {
+      if (String(currentSettings[key]) !== String(updatedSettings[key])) {
+        changedFields[key] = { old: currentSettings[key], new: updatedSettings[key] };
       }
     }
 
@@ -53,7 +62,8 @@ const updateUserAccountSettings = async (data, auditContext = {}) => {
       await tx.adminAuditLog.create({
         data: {
           adminId: auditContext.performedBy,
-          action: "USER_SETTINGS_UPDATED",
+          action: auditAction,
+          reason: cleanReason,
           details: changedFields,
           ipAddress: auditContext.ipAddress || null,
           userAgent: auditContext.userAgent || null,
@@ -64,9 +74,10 @@ const updateUserAccountSettings = async (data, auditContext = {}) => {
         await tx.settingsAuditLog.create({
           data: {
             settingName: key,
-            category: SETTINGS_CATEGORY_MAP[key] || "General",
+            category: SETTINGS_CATEGORY_MAP[key] || defaultCategory,
             previousValue: String(previousValue ?? ""),
             newValue: String(newValue ?? ""),
+            reason: cleanReason,
             adminId: auditContext.performedBy,
             ipAddress: auditContext.ipAddress || null,
             userAgent: auditContext.userAgent || null,
@@ -75,30 +86,32 @@ const updateUserAccountSettings = async (data, auditContext = {}) => {
       }
     }
 
-    return updatedSettings;
+    return { updatedSettings, changedFields };
   });
 
-  // Check for significant changes (restriction settings)
-  const restrictionKeys = [
-    "maxFailedLoginsBeforeLock",
-    "accountLockDuration",
-    "allowAdminsToSuspend",
-    "autoFlagUnusualActivity",
-  ];
-
-  const significantChanges = Object.keys(data).filter((key) =>
-    restrictionKeys.includes(key) && currentSettings[key] !== data[key]
-  );
-
-  // Invalidate the in-process cache so the next login/signup picks up fresh values
-  invalidatePlatformUserSettingsCache();
+  if (invalidate) invalidate();
 
   return {
-    settings: result,
-    significantChanges,
+    settings: result.updatedSettings,
+    changedFields: result.changedFields,
+    significantChanges: Object.keys(result.changedFields).filter((key) => significantKeys.includes(key)),
   };
 };
 
+/**
+ * Update platform user/account settings and log audit trail
+ */
+const updateUserAccountSettings = (data, auditContext = {}) =>
+  updateSettingsGroup({
+    model: "platformUserSettings",
+    getCurrent: getUserAccountSettings,
+    data,
+    auditAction: "USER_SETTINGS_UPDATED",
+    defaultCategory: "General",
+    significantKeys: ["maxFailedLoginsBeforeLock", "accountLockDuration", "allowAdminsToSuspend", "autoFlagUnusualActivity"],
+    invalidate: invalidatePlatformUserSettingsCache,
+    auditContext,
+  });
 
 const getSettingsAuditHistory = async (query = {}) => {
   const { page = 1, limit = 20, search, category, settingName, adminId, dateFrom, dateTo } = query;
@@ -192,70 +205,17 @@ const getGeneralPlatformSettings = async () => {
 /**
  * Update general platform settings and log audit trail
  */
-const updateGeneralPlatformSettings = async (data, auditContext = {}) => {
-  const currentSettings = await getGeneralPlatformSettings();
-
-  const result = await prisma.$transaction(async (tx) => {
-    const updatedSettings = await tx.platformGeneralSettings.update({
-      where: { id: "singleton" },
-      data: {
-        ...data,
-        updatedBy: auditContext.performedBy || null,
-      },
-    });
-
-    const changedFields = {};
-    for (const key of Object.keys(data)) {
-      if (String(currentSettings[key]) !== String(updatedSettings[key])) {
-        changedFields[key] = {
-          old: currentSettings[key],
-          new: updatedSettings[key],
-        };
-      }
-    }
-
-    if (Object.keys(changedFields).length > 0 && auditContext.performedBy) {
-      await tx.adminAuditLog.create({
-        data: {
-          adminId: auditContext.performedBy,
-          action: "GENERAL_SETTINGS_UPDATED",
-          details: changedFields,
-          ipAddress: auditContext.ipAddress || null,
-          userAgent: auditContext.userAgent || null,
-        },
-      });
-
-      for (const [key, { old: previousValue, new: newValue }] of Object.entries(changedFields)) {
-        await tx.settingsAuditLog.create({
-          data: {
-            settingName: key,
-            category: SETTINGS_CATEGORY_MAP[key] || "General",
-            previousValue: String(previousValue ?? ""),
-            newValue: String(newValue ?? ""),
-            adminId: auditContext.performedBy,
-            ipAddress: auditContext.ipAddress || null,
-            userAgent: auditContext.userAgent || null,
-          },
-        });
-      }
-    }
-
-    return updatedSettings;
+const updateGeneralPlatformSettings = (data, auditContext = {}) =>
+  updateSettingsGroup({
+    model: "platformGeneralSettings",
+    getCurrent: getGeneralPlatformSettings,
+    data,
+    auditAction: "GENERAL_SETTINGS_UPDATED",
+    defaultCategory: "General",
+    significantKeys: ["maintenanceMode", "allowNewRegistrations", "enableMarketplace"],
+    invalidate: invalidatePlatformGeneralSettingsCache,
+    auditContext,
   });
-
-  const significantKeys = ["maintenanceMode", "allowNewRegistrations"];
-  const significantChanges = Object.keys(data).filter(
-    (key) => significantKeys.includes(key) && currentSettings[key] !== data[key]
-  );
-
-  invalidatePlatformGeneralSettingsCache();
-
-  return {
-    settings: result,
-    significantChanges,
-  };
-};
-
 
 /**
  * Get current notification settings (singleton, auto-created on first access)
@@ -277,114 +237,123 @@ const getNotificationSettings = async () => {
 /**
  * Partial-update notification settings and write per-field audit log entries
  */
-const updateNotificationSettings = async (data, auditContext = {}) => {
-  const currentSettings = await getNotificationSettings();
-
-  const result = await prisma.$transaction(async (tx) => {
-    const updatedSettings = await tx.platformNotificationSettings.update({
-      where: { id: "singleton" },
-      data: {
-        ...data,
-        updatedBy: auditContext.performedBy || null,
-      },
-    });
-
-    const changedFields = {};
-    for (const key of Object.keys(data)) {
-      if (String(currentSettings[key]) !== String(updatedSettings[key])) {
-        changedFields[key] = { old: currentSettings[key], new: updatedSettings[key] };
-      }
-    }
-
-    if (Object.keys(changedFields).length > 0 && auditContext.performedBy) {
-      await tx.adminAuditLog.create({
-        data: {
-          adminId: auditContext.performedBy,
-          action: "NOTIFICATION_SETTINGS_UPDATED",
-          details: changedFields,
-          ipAddress: auditContext.ipAddress || null,
-          userAgent: auditContext.userAgent || null,
-        },
-      });
-
-      for (const [key, { old: previousValue, new: newValue }] of Object.entries(changedFields)) {
-        await tx.settingsAuditLog.create({
-          data: {
-            settingName: key,
-            category: SETTINGS_CATEGORY_MAP[key] || "Notification Settings",
-            previousValue: String(previousValue ?? ""),
-            newValue: String(newValue ?? ""),
-            adminId: auditContext.performedBy,
-            ipAddress: auditContext.ipAddress || null,
-            userAgent: auditContext.userAgent || null,
-          },
-        });
-      }
-    }
-
-    return updatedSettings;
+const updateNotificationSettings = (data, auditContext = {}) =>
+  updateSettingsGroup({
+    model: "platformNotificationSettings",
+    getCurrent: getNotificationSettings,
+    data,
+    auditAction: "NOTIFICATION_SETTINGS_UPDATED",
+    defaultCategory: "Notification Settings",
+    significantKeys: ["emailNotificationsEnabled", "inAppNotificationsEnabled", "systemAnnouncementsEnabled"],
+    auditContext,
   });
 
-  return { settings: result };
+
+const ANNOUNCEMENT_FIELDS = ["activeAnnouncementTitle", "activeAnnouncementBody", "activeAnnouncementType"];
+
+const writeAnnouncementAudit = async (tx, { action, before, after, reason, auditContext }) => {
+  if (!auditContext.performedBy) return;
+  await tx.adminAuditLog.create({
+    data: {
+      adminId: auditContext.performedBy,
+      action,
+      reason: reason || null,
+      details: { title: after.activeAnnouncementTitle, type: after.activeAnnouncementType },
+      ipAddress: auditContext.ipAddress || null,
+      userAgent: auditContext.userAgent || null,
+    },
+  });
+  for (const key of ANNOUNCEMENT_FIELDS) {
+    if (String(before[key] ?? "") === String(after[key] ?? "")) continue;
+    await tx.settingsAuditLog.create({
+      data: {
+        settingName: key,
+        category: "System Announcements",
+        previousValue: String(before[key] ?? ""),
+        newValue: String(after[key] ?? ""),
+        reason: reason || null,
+        adminId: auditContext.performedBy,
+        ipAddress: auditContext.ipAddress || null,
+        userAgent: auditContext.userAgent || null,
+      },
+    });
+  }
 };
 
-
-const publishAnnouncement = async ({ title, body, type }, auditContext = {}) => {
+const publishAnnouncement = async ({ title, body, type, reason }, auditContext = {}) => {
   const currentSettings = await getNotificationSettings();
 
   if (!currentSettings.systemAnnouncementsEnabled) {
-    throw new Error("System announcements are currently disabled. Enable them before publishing.");
+    throw conflict(
+      "System announcements are currently disabled. Enable them before publishing.",
+      "ANNOUNCEMENTS_DISABLED"
+    );
   }
 
   const result = await prisma.$transaction(async (tx) => {
     const updatedSettings = await tx.platformNotificationSettings.update({
       where: { id: "singleton" },
       data: {
-        activeAnnouncementTitle:  title,
-        activeAnnouncementBody:   body,
-        activeAnnouncementType:   type,
-        announcementPublishedAt:  new Date(),
-        announcementPublishedBy:  auditContext.performedBy || null,
+        activeAnnouncementTitle: title,
+        activeAnnouncementBody: body,
+        activeAnnouncementType: type,
+        announcementPublishedAt: new Date(),
+        announcementPublishedBy: auditContext.performedBy || null,
         updatedBy: auditContext.performedBy || null,
       },
     });
-
-    if (auditContext.performedBy) {
-      await tx.adminAuditLog.create({
-        data: {
-          adminId: auditContext.performedBy,
-          action: "ANNOUNCEMENT_PUBLISHED",
-          details: { title, type },
-          ipAddress: auditContext.ipAddress || null,
-          userAgent: auditContext.userAgent || null,
-        },
-      });
-
-      await tx.settingsAuditLog.create({
-        data: {
-          settingName: "activeAnnouncementBody",
-          category: "System Announcements",
-          previousValue: currentSettings.activeAnnouncementBody || "",
-          newValue: body,
-          adminId: auditContext.performedBy,
-          ipAddress: auditContext.ipAddress || null,
-          userAgent: auditContext.userAgent || null,
-        },
-      });
-    }
-
+    await writeAnnouncementAudit(tx, {
+      action: "ANNOUNCEMENT_PUBLISHED",
+      before: currentSettings,
+      after: updatedSettings,
+      reason,
+      auditContext,
+    });
     return updatedSettings;
   });
 
   return {
     message: "Announcement published successfully.",
     announcement: {
-      title:       result.activeAnnouncementTitle,
-      body:        result.activeAnnouncementBody,
-      type:        result.activeAnnouncementType,
+      title: result.activeAnnouncementTitle,
+      body: result.activeAnnouncementBody,
+      type: result.activeAnnouncementType,
       publishedAt: result.announcementPublishedAt,
     },
   };
+};
+
+/**
+ * Remove the active announcement: clears title, body, publishedAt and
+ * publishedBy, and writes an ANNOUNCEMENT_REMOVED audit row.
+ */
+const clearAnnouncement = async ({ reason } = {}, auditContext = {}) => {
+  const currentSettings = await getNotificationSettings();
+  if (!currentSettings.activeAnnouncementBody && !currentSettings.activeAnnouncementTitle) {
+    throw conflict("There is no active announcement", "NO_ACTIVE_ANNOUNCEMENT");
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const updatedSettings = await tx.platformNotificationSettings.update({
+      where: { id: "singleton" },
+      data: {
+        activeAnnouncementTitle: null,
+        activeAnnouncementBody: null,
+        announcementPublishedAt: null,
+        announcementPublishedBy: null,
+        updatedBy: auditContext.performedBy || null,
+      },
+    });
+    await writeAnnouncementAudit(tx, {
+      action: "ANNOUNCEMENT_REMOVED",
+      before: currentSettings,
+      after: updatedSettings,
+      reason,
+      auditContext,
+    });
+  });
+
+  return { message: "Announcement removed.", announcement: null };
 };
 
 
@@ -442,66 +411,53 @@ const getMarketplaceSettings = async () => {
 };
 
 
-const updateMarketplaceSettings = async (data, auditContext = {}) => {
-  const currentSettings = await getMarketplaceSettings();
-
-  const result = await prisma.$transaction(async (tx) => {
-    const updatedSettings = await tx.platformMarketplaceSettings.update({
-      where: { id: "singleton" },
-      data: {
-        ...data,
-        updatedBy: auditContext.performedBy || null,
-      },
-    });
-
-    const changedFields = {};
-    for (const key of Object.keys(data)) {
-      if (String(currentSettings[key]) !== String(updatedSettings[key])) {
-        changedFields[key] = { old: currentSettings[key], new: updatedSettings[key] };
-      }
-    }
-
-    if (Object.keys(changedFields).length > 0 && auditContext.performedBy) {
-      await tx.adminAuditLog.create({
-        data: {
-          adminId: auditContext.performedBy,
-          action: "MARKETPLACE_SETTINGS_UPDATED",
-          details: changedFields,
-          ipAddress: auditContext.ipAddress || null,
-          userAgent: auditContext.userAgent || null,
-        },
-      });
-
-      for (const [key, { old: previousValue, new: newValue }] of Object.entries(changedFields)) {
-        await tx.settingsAuditLog.create({
-          data: {
-            settingName: key,
-            category: SETTINGS_CATEGORY_MAP[key] || "Marketplace Settings",
-            previousValue: String(previousValue ?? ""),
-            newValue: String(newValue ?? ""),
-            adminId: auditContext.performedBy,
-            ipAddress: auditContext.ipAddress || null,
-            userAgent: auditContext.userAgent || null,
-          },
-        });
-      }
-    }
-
-    return updatedSettings;
+const updateMarketplaceSettings = (data, auditContext = {}) =>
+  updateSettingsGroup({
+    model: "platformMarketplaceSettings",
+    getCurrent: getMarketplaceSettings,
+    data,
+    auditAction: "MARKETPLACE_SETTINGS_UPDATED",
+    defaultCategory: "Marketplace Settings",
+    significantKeys: ["allowBuyerRegistrations", "allowSellerRegistrations", "listingApprovalRequired", "searchEnabled"],
+    invalidate: invalidatePlatformMarketplaceSettingsCache,
+    auditContext,
   });
 
-  const significantKeys = [
-    "allowBuyerRegistrations",
-    "allowSellerRegistrations",
-    "listingApprovalRequired",
-    "searchEnabled",
-  ];
-  const significantChanges = Object.keys(data).filter(
-    (key) => significantKeys.includes(key) && currentSettings[key] !== data[key]
-  );
-  invalidatePlatformMarketplaceSettingsCache();
+// ── Payment settings ─────────────────────────────────────────────────────────
 
-  return { settings: result, significantChanges };
+const getPaymentSettings = async () =>
+  prisma.platformPaymentSettings.upsert({ where: { id: "singleton" }, update: {}, create: { id: "singleton" } });
+
+const updatePaymentSettings = (data, auditContext = {}) =>
+  updateSettingsGroup({
+    model: "platformPaymentSettings",
+    getCurrent: getPaymentSettings,
+    data,
+    auditAction: "PAYMENT_SETTINGS_UPDATED",
+    defaultCategory: "Payment Settings",
+    significantKeys: [
+      "platformFeePercent",
+      "escrowProcessingFeePercent",
+      "withdrawalApprovalThreshold",
+      "minWithdrawalAmount",
+      "maxWithdrawalAmount",
+      "dailyWithdrawalLimit",
+      "cardPaymentsEnabled",
+      "bankTransferPaymentsEnabled",
+      "ussdPaymentsEnabled",
+      "walletPaymentsEnabled",
+    ],
+    invalidate: invalidatePlatformPaymentSettingsCache,
+    auditContext,
+  });
+
+/** The fixed list of audit categories, with the settings in each. */
+const getSettingsCategories = () => {
+  const categories = {};
+  for (const [setting, category] of Object.entries(SETTINGS_CATEGORY_MAP)) {
+    (categories[category] = categories[category] || []).push(setting);
+  }
+  return Object.entries(categories).map(([name, settings]) => ({ name, settings }));
 };
 
 module.exports = {
@@ -516,4 +472,8 @@ module.exports = {
   getMarketplaceSettings,
   updateMarketplaceSettings,
   getSettingsAuditHistory,
+  clearAnnouncement,
+  getPaymentSettings,
+  updatePaymentSettings,
+  getSettingsCategories,
 };

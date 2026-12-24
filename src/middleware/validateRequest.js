@@ -2,7 +2,7 @@ const { sendValidationError, zodIssueMessages } = require("../helpers/validation
 
 const validateRequest = (schema) => {
   return (req, res, next) => {
-    const result = schema.safeParse(req.body);
+    const result = schema.safeParse(req.body ?? {});
 
     if (!result.success) {
       return sendValidationError(res, zodIssueMessages(result.error));

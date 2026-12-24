@@ -2,6 +2,111 @@ const prisma = require("../../../config/prismaClient");
 const { publishEvent } = require("../../../events/publisher");
 const EVENT_TYPES = require("../../../events/eventTypes");
 const flutterwaveService = require("../../payments/services/flutterwave.service");
+const { creditWalletTx } = require("../../payments/services/wallet.service");
+
+/**
+ * Throw when any recipient has not completed identity verification.
+ * Payment release is the point of no return — a user whose KYC lapses or who
+ * slipped past earlier gates must not receive funds that can then be withdrawn.
+ */
+const assertRecipientsVerified = async (recipientIds, client = prisma) => {
+  const recipientProfiles = await client.userProfile.findMany({
+    where: { id: { in: recipientIds } },
+    select: { id: true, identityVerified: true, displayName: true, legalName: true, email: true },
+  });
+  const unverifiedRecipients = recipientProfiles.filter((p) => !p.identityVerified);
+  if (unverifiedRecipients.length > 0 || recipientProfiles.length !== recipientIds.length) {
+    const names = unverifiedRecipients
+      .map((p) => p.displayName || p.legalName || p.email || p.id)
+      .join(", ");
+    const error = new Error(
+      `Cannot release payment: the following recipient(s) have not completed identity verification — ${names || "unknown user"}.`
+    );
+    error.status = 409;
+    error.code = "RECIPIENT_NOT_VERIFIED";
+    error.unverifiedRecipientIds = unverifiedRecipients.map((p) => p.id);
+    throw error;
+  }
+};
+
+/**
+ * Credit every collaborator on a milestone with `amountPerCollaborator`
+ * inside an existing transaction, and update their allocation and payment
+ * reference. Does not change the milestone or escrow totals; the caller does.
+ * Returns the list of payments.
+ */
+const creditMilestoneCollaboratorsTx = async (
+  tx,
+  milestone,
+  { amountPerCollaborator, projectName, projectId, isAutoReleased = false, disputeId = null }
+) => {
+  const payments = [];
+  for (const mc of milestone.collaborators) {
+    const paymentReference = flutterwaveService.generateTxRef(disputeId ? "DISPUTE-REL" : "ESCROW-REL");
+    const { transaction, wallet } = await creditWalletTx(tx, {
+      userId: mc.userId,
+      amount: amountPerCollaborator,
+      type: "ESCROW_CREDIT",
+      reference: paymentReference,
+      description: disputeId
+        ? `Dispute decision payment for milestone "${milestone.title}" — ${projectName}`
+        : `Escrow payment for milestone "${milestone.title}" — ${projectName}`,
+      metadata: {
+        escrowId: milestone.escrowId,
+        milestoneId: milestone.id,
+        projectId: projectId || milestone.escrow?.projectId || undefined,
+        projectName,
+        isAutoReleased,
+        ...(disputeId ? { disputeId } : {}),
+      },
+    });
+
+    // Claim the collaborator's payment slot. The where clause makes a second release fail.
+    const claimed = await tx.milestoneCollaborator.updateMany({
+      where: { id: mc.id, paymentReference: null },
+      data: { paymentReference, releasedAt: new Date() },
+    });
+    if (claimed.count !== 1) {
+      const error = new Error("This milestone has already been paid. Possible duplicate release.");
+      error.status = 409;
+      error.code = "ALREADY_RELEASED";
+      throw error;
+    }
+
+    await tx.escrowAllocation.updateMany({
+      where: { escrowId: milestone.escrowId, userId: mc.userId },
+      data: { releasedAmount: { increment: amountPerCollaborator } },
+    });
+
+    payments.push({
+      collaboratorId: mc.userId,
+      amount: amountPerCollaborator,
+      paymentReference,
+      transaction,
+      newBalance: wallet.balance,
+    });
+  }
+  return payments;
+};
+
+/**
+ * Mark the escrow COMPLETED once every milestone is settled (paid out or refunded).
+ */
+const completeEscrowIfSettled = async (escrowId, projectId) => {
+  const allMilestones = await prisma.escrowMilestone.findMany({ where: { escrowId } });
+  const settled = allMilestones.every((m) => ["PAYMENT_RELEASED", "REFUNDED"].includes(m.status));
+  if (!settled) return false;
+
+  await prisma.escrow.update({ where: { id: escrowId }, data: { status: "COMPLETED" } });
+  await prisma.activityLog.create({
+    data: {
+      projectId,
+      action: "ESCROW_COMPLETED",
+      details: "All milestones settled. Escrow marked as completed.",
+    },
+  });
+  return true;
+};
 
 /**
  * Release escrow payment for an approved milestone to ALL linked collaborators.
@@ -31,30 +136,15 @@ const releaseMilestonePayment = async (milestone, projectName, isAutoReleased = 
     throw new Error("Some collaborators on this milestone have already been paid. Possible duplicate release.");
   }
 
-  // Block release if any recipient is not identity-verified.
-  // Payment release is the point of no return — a user whose KYC lapses or who
-  // slipped past earlier gates must not receive funds that can then be withdrawn.
-  const recipientIds = collaborators.map((mc) => mc.userId);
-  const recipientProfiles = await prisma.userProfile.findMany({
-    where: { id: { in: recipientIds } },
-    select: { id: true, identityVerified: true, displayName: true, legalName: true, email: true },
-  });
-  const unverifiedRecipients = recipientProfiles.filter((p) => !p.identityVerified);
-  if (unverifiedRecipients.length > 0 || recipientProfiles.length !== recipientIds.length) {
-    const names = unverifiedRecipients
-      .map((p) => p.displayName || p.legalName || p.email || p.id)
-      .join(", ");
-    throw new Error(
-      `Cannot release payment: the following recipient(s) have not completed identity verification — ${names || "unknown user"}.`
-    );
-  }
+  await assertRecipientsVerified(collaborators.map((mc) => mc.userId));
 
   const amount = Number(milestone.amount);
   const totalReleaseAmount = amount * collaborators.length;
 
   // Verify escrow has sufficient remaining balance
   const escrow = await prisma.escrow.findUnique({ where: { id: milestone.escrowId } });
-  const remainingBalance = Number(escrow.fundedAmount) - Number(escrow.releasedAmount);
+  const remainingBalance =
+    Number(escrow.fundedAmount) - Number(escrow.releasedAmount) - Number(escrow.refundedAmount || 0);
   if (totalReleaseAmount > remainingBalance + 0.01) {
     throw new Error(
       `Insufficient escrow balance. Release requires ₦${totalReleaseAmount.toLocaleString()} but only ₦${remainingBalance.toLocaleString()} remains.`
@@ -63,87 +153,13 @@ const releaseMilestonePayment = async (milestone, projectName, isAutoReleased = 
 
   // Atomic transaction: credit all collaborator wallets + update balances + update milestone
   const result = await prisma.$transaction(async (tx) => {
-    const payments = [];
+    const payments = await creditMilestoneCollaboratorsTx(tx, milestone, {
+      amountPerCollaborator: amount,
+      projectName,
+      projectId: milestone.escrow.projectId,
+      isAutoReleased,
+    });
 
-    for (const mc of collaborators) {
-      const collaboratorUserId = mc.userId;
-      const paymentReference = flutterwaveService.generateTxRef("ESCROW-REL");
-
-      // 1. Get or create the collaborator's wallet
-      let wallet = await tx.wallet.findUnique({ where: { userId: collaboratorUserId } });
-      if (!wallet) {
-        wallet = await tx.wallet.create({
-          data: { userId: collaboratorUserId, balance: 0, currency: "NGN" },
-        });
-      }
-
-      const balanceBefore = wallet.balance;
-      const balanceAfter = Number(balanceBefore) + amount;
-
-      // 2. Credit the wallet
-      const updatedWallet = await tx.wallet.update({
-        where: { userId: collaboratorUserId },
-        data: { balance: balanceAfter },
-      });
-
-      // 3. Create the transaction record
-      const transaction = await tx.transaction.create({
-        data: {
-          userId: collaboratorUserId,
-          type: "ESCROW_CREDIT",
-          status: "COMPLETED",
-          amount,
-          balanceBefore,
-          balanceAfter,
-          reference: paymentReference,
-          description: `Escrow payment for milestone "${milestone.title}" — ${projectName}`,
-          metadata: {
-            escrowId: milestone.escrowId,
-            milestoneId: milestone.id,
-            projectName,
-            isAutoReleased,
-          },
-        },
-      });
-
-      // 4. Update the MilestoneCollaborator record
-      await tx.milestoneCollaborator.update({
-        where: { id: mc.id },
-        data: {
-          paymentReference,
-          releasedAt: new Date(),
-        },
-      });
-
-      // 5. Update allocation released amount
-      const allocation = await tx.escrowAllocation.findUnique({
-        where: {
-          escrowId_userId: {
-            escrowId: milestone.escrowId,
-            userId: collaboratorUserId,
-          },
-        },
-      });
-
-      if (allocation) {
-        await tx.escrowAllocation.update({
-          where: { id: allocation.id },
-          data: {
-            releasedAmount: { increment: amount },
-          },
-        });
-      }
-
-      payments.push({
-        collaboratorId: collaboratorUserId,
-        amount,
-        paymentReference,
-        transaction,
-        newBalance: updatedWallet.balance,
-      });
-    }
-
-    // 6. Update milestone status to PAYMENT_RELEASED
     await tx.escrowMilestone.update({
       where: { id: milestone.id },
       data: {
@@ -153,7 +169,7 @@ const releaseMilestonePayment = async (milestone, projectName, isAutoReleased = 
       },
     });
 
-    // 7. Update escrow released amount (amount × number of collaborators)
+    // Escrow released amount grows by amount × number of collaborators
     await tx.escrow.update({
       where: { id: milestone.escrowId },
       data: {
@@ -164,26 +180,7 @@ const releaseMilestonePayment = async (milestone, projectName, isAutoReleased = 
     return payments;
   });
 
-  // Check if all milestones are now released → mark escrow as COMPLETED
-  const allMilestones = await prisma.escrowMilestone.findMany({
-    where: { escrowId: milestone.escrowId },
-  });
-
-  const allReleased = allMilestones.every((m) => m.status === "PAYMENT_RELEASED");
-  if (allReleased) {
-    await prisma.escrow.update({
-      where: { id: milestone.escrowId },
-      data: { status: "COMPLETED" },
-    });
-
-    await prisma.activityLog.create({
-      data: {
-        projectId: milestone.escrow.projectId,
-        action: "ESCROW_COMPLETED",
-        details: "All milestones released. Escrow marked as completed.",
-      },
-    });
-  }
+  await completeEscrowIfSettled(milestone.escrowId, milestone.escrow.projectId);
 
   // Publish events for each collaborator
   const eventType = isAutoReleased
@@ -341,6 +338,9 @@ const getPersonalEscrowPayments = async (userId, page = 1, limit = 20) => {
 
 module.exports = {
   releaseMilestonePayment,
+  assertRecipientsVerified,
+  creditMilestoneCollaboratorsTx,
+  completeEscrowIfSettled,
   getProjectPaymentHistory,
   getPersonalEscrowPayments,
 };

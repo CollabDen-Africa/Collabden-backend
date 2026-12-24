@@ -64,7 +64,11 @@ const getConnectedUserIds = async (userId) => {
 
 /** SQL conditions on "UserProfile" u for the directory filters. */
 const buildCollaboratorConditions = ({ ids, excludeUserId, openFilter, name, skills, genres, role, verified, activeWithinDays }) => {
-  const conditions = [Prisma.sql`u."accountStatus"::text NOT IN ${HIDDEN_ACCOUNT_STATUSES}`];
+  const conditions = [
+    Prisma.sql`u."accountStatus"::text NOT IN ${HIDDEN_ACCOUNT_STATUSES}`,
+    // Profiles an admin restricted, hid or removed from the marketplace stay out of the directory.
+    Prisma.sql`u."marketplaceStatus"::text = 'ACTIVE'`,
+  ];
 
   if (ids) conditions.push(Prisma.sql`u.id IN (${Prisma.join(ids)})`);
   if (excludeUserId) conditions.push(Prisma.sql`u.id <> ${excludeUserId}`);
