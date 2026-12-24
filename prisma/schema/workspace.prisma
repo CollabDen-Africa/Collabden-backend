@@ -211,6 +211,11 @@ model LegalAgreement {
   signatures    AgreementSignature[]
   permissions   AgreementPermission[]
   escrows       Escrow[]
+  // Admin moderation (content actions from reports).
+  moderationStatus   ModerationStatus @default(ACTIVE)
+  moderationReason   String?
+  moderatedAt        DateTime?
+  moderatedByAdminId String?
   reports       Report[]
   adminNotes    AdminNote[]
 }

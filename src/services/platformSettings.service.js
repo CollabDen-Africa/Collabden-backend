@@ -100,3 +100,32 @@ module.exports = {
   getPlatformMarketplaceSettings,
   invalidatePlatformMarketplaceSettingsCache,
 };
+
+// ── PlatformPaymentSettings cache ────────────────────────────────────────────
+let _paymentSettingsCache = null;
+let _paymentSettingsCachedAt = 0;
+
+const getPlatformPaymentSettings = async () => {
+  const now = Date.now();
+  if (_paymentSettingsCache && now - _paymentSettingsCachedAt < CACHE_TTL_MS) {
+    return _paymentSettingsCache;
+  }
+
+  const settings = await prisma.platformPaymentSettings.upsert({
+    where: { id: "singleton" },
+    update: {},
+    create: { id: "singleton" },
+  });
+
+  _paymentSettingsCache = settings;
+  _paymentSettingsCachedAt = now;
+  return settings;
+};
+
+const invalidatePlatformPaymentSettingsCache = () => {
+  _paymentSettingsCache = null;
+  _paymentSettingsCachedAt = 0;
+};
+
+module.exports.getPlatformPaymentSettings = getPlatformPaymentSettings;
+module.exports.invalidatePlatformPaymentSettingsCache = invalidatePlatformPaymentSettingsCache;

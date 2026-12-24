@@ -2,6 +2,7 @@ const {
   getEscrows,
   getEscrowById,
 } = require("../services/adminEscrow.service");
+const { sendError } = require("../../../helpers/appError");
 
 const getEscrowsController = async (req, res) => {
   try {
@@ -12,6 +13,8 @@ const getEscrowsController = async (req, res) => {
       status,
       dateStart,
       dateEnd,
+      deadlineState,
+      overdue,
       sortBy,
       sortOrder,
     } = req.query;
@@ -23,6 +26,8 @@ const getEscrowsController = async (req, res) => {
       status,
       dateStart,
       dateEnd,
+      deadlineState,
+      overdue,
       sortBy,
       sortOrder,
     };
@@ -30,8 +35,7 @@ const getEscrowsController = async (req, res) => {
     const data = await getEscrows(filters);
     res.status(200).json(data);
   } catch (error) {
-    console.error("Error in getEscrowsController:", error);
-    res.status(500).json({ error: error.message || "Failed to fetch escrow records" });
+    sendError(res, error, "Failed to fetch escrow records");
   }
 };
 
@@ -41,10 +45,7 @@ const getEscrowByIdController = async (req, res) => {
     const escrow = await getEscrowById(id);
     res.status(200).json(escrow);
   } catch (error) {
-    console.error("Error in getEscrowByIdController:", error);
-    res.status(error.message === "Escrow record not found" ? 404 : 500).json({
-      error: error.message || "Failed to fetch escrow details",
-    });
+    sendError(res, error, "Failed to fetch escrow details");
   }
 };
 

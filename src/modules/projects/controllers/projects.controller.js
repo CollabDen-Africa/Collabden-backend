@@ -596,7 +596,7 @@ const reportProject = async (req, res) => {
       report,
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    return require("../../../helpers/appError").sendError(res, error, "Failed to report project");
   }
 };
 

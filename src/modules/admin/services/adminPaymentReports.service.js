@@ -1,4 +1,5 @@
 const prisma = require("../../../config/prismaClient");
+const { volumeByType, TRANSACTION_TYPE_MEANINGS } = require("../../../helpers/paymentStats");
 
 /**
  * Generate filtered payment reports for administrative review and financial tracking
@@ -27,10 +28,14 @@ const generatePaymentReport = async (filters = {}) => {
     }
   }
 
-  // Payment type filter
+  // Payment type filter (one value or comma-separated)
   if (type && type !== "All") {
-    where.type = type.toUpperCase();
+    const types = String(type).split(",").map((t) => t.trim().toUpperCase()).filter(Boolean);
+    where.type = types.length > 1 ? { in: types } : types[0];
   }
+
+  // Reversal rows (failed payouts returned to the wallet) are not volume.
+  where.NOT = { reference: { endsWith: "-REVERSAL" } };
 
   // Transaction status filter
   if (status && status !== "All") {
@@ -43,6 +48,7 @@ const generatePaymentReport = async (filters = {}) => {
     volumeAggregate,
     byTypeGroup,
     byStatusGroup,
+    byTypeAndStatus,
     transactions,
   ] = await Promise.all([
     prisma.transaction.count({ where }),
@@ -67,6 +73,12 @@ const generatePaymentReport = async (filters = {}) => {
       _count: { _all: true },
       _sum: { amount: true },
     }),
+    prisma.transaction.groupBy({
+      by: ["type", "status"],
+      where,
+      _count: { _all: true },
+      _sum: { amount: true },
+    }),
     prisma.transaction.findMany({
       where,
       skip: Number(skip),
@@ -83,6 +95,8 @@ const generatePaymentReport = async (filters = {}) => {
       },
     }),
   ]);
+
+  const perType = volumeByType(byTypeAndStatus);
 
   return {
     reportMetadata: {
@@ -108,6 +122,22 @@ const generatePaymentReport = async (filters = {}) => {
         count: g._count._all,
         totalAmount: g._sum.amount || 0,
       })),
+      // totalVolume above adds every type together, so one naira can be counted
+      // as a top-up, an escrow debit, an escrow credit and a withdrawal.
+      // Use these instead for headline figures.
+      volumeByType: perType,
+      meaningfulTotals: {
+        moneyIn: perType.FUNDING.completedAmount,
+        moneyOut: perType.WITHDRAWAL.completedAmount,
+        escrowFunded: perType.ESCROW_DEBIT.completedAmount,
+        escrowReleased: perType.ESCROW_CREDIT.completedAmount,
+        escrowRefunded: perType.ESCROW_REFUND.completedAmount,
+        subscriptionRevenue: perType.SUBSCRIPTION_PAYMENT.completedAmount,
+        manualPayouts: perType.ADMIN_CREDIT.completedAmount,
+      },
+      platformFeeTotal: 0, // no platform fee is charged yet
+      currency: "NGN",
+      typeMeanings: TRANSACTION_TYPE_MEANINGS,
     },
     transactions,
     pagination: {

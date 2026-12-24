@@ -4,6 +4,7 @@ const http = require("http");
 const cookieParser = require("cookie-parser");
 const cors = require("cors");
 const swaggerUi = require("swagger-ui-express");
+const { AppError, errorBody } = require("./helpers/appError");
 const swaggerSpec = require("./config/swagger");
 const { initWebSocket } = require("./config/websocket");
 const { initSubscribers } = require("./events/subscriber");
@@ -40,6 +41,9 @@ const adminSupportTicketsRoutes = require("./modules/admin/routes/adminSupportTi
 const adminSettingsRoutes = require("./modules/admin/routes/adminSettings.route");
 const adminFeedbackRoutes = require("./modules/admin/routes/adminFeedback.route");
 const feedbackRoutes = require("./modules/feedback/routes/feedback.route");
+const userDisputesRoutes = require("./modules/disputes/routes/userDisputes.route");
+const userReportsRoutes = require("./modules/users/routes/reports.route");
+const adminModerationRoutes = require("./modules/admin/routes/adminModeration.route");
 const featureRequestRoutes = require("./modules/feedback/routes/featureRequest.route");
 const configRoutes = require("./modules/config/routes/config.route");
 const path = require("path");
@@ -83,6 +87,8 @@ app.use("/api/v1/payments", paymentRoutes);
 app.use("/api/v1/projects", escrowRoutes);
 app.use("/api/v1/subscriptions", subscriptionRoutes);
 app.use("/api/v1/feedback", feedbackRoutes);
+app.use("/api/v1/disputes", userDisputesRoutes);
+app.use("/api/v1/reports", userReportsRoutes);
 app.use("/api/v1/feature-requests", featureRequestRoutes);
 app.use("/api/v1/config", configRoutes);
 app.use("/api/v1/admin/auth", adminAuthRoutes);
@@ -102,6 +108,7 @@ app.use("/api/v1/admin/subscriptions", adminSubscriptionsRoutes);
 app.use("/api/v1/admin/support-tickets", adminSupportTicketsRoutes);
 app.use("/api/v1/admin/settings", adminSettingsRoutes);
 app.use("/api/v1/admin/feedback", adminFeedbackRoutes);
+app.use("/api/v1/admin/moderation", adminModerationRoutes);
 
 const multer = require("multer");
 app.use((err, req, res, next) => {
@@ -110,13 +117,17 @@ app.use((err, req, res, next) => {
     return res.status(400).json({ message: "Invalid JSON payload format." });
   }
 
+  if (err instanceof AppError) {
+    return res.status(err.status).json(errorBody(err));
+  }
+
   if (err instanceof multer.MulterError) {
     const status = err.code === "LIMIT_FILE_SIZE" ? 413 : 400;
     return res.status(status).json({ error: err.message, code: err.code });
   }
 
   console.error(err.stack);
-  res.status(500).json({ error: "Something went wrong" });
+  res.status(500).json({ error: "Something went wrong", message: "Something went wrong", code: "INTERNAL_ERROR" });
 });
 
 // Initialize WebSocket server (attaches to the HTTP server)

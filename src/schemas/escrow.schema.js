@@ -117,18 +117,6 @@ const disputeMilestoneSchema = z.object({
     .min(10, "Dispute reason must be at least 10 characters"),
 });
 
-/**
- * Schema for admin resolution of an escrow dispute.
- */
-const resolveDisputeSchema = z.object({
-  resolution: z.enum(["APPROVE_RELEASE", "REJECT"], {
-    required_error: "Resolution action is required",
-  }),
-  adminComment: z
-    .string({ required_error: "Admin comment is required" })
-    .min(5, "Admin comment must be at least 5 characters"),
-});
-
 module.exports = {
   configureEscrowSchema,
   updateEscrowSchema,
@@ -136,5 +124,4 @@ module.exports = {
   submitMilestoneSchema,
   updateMilestoneDueDateSchema,
   disputeMilestoneSchema,
-  resolveDisputeSchema,
 };

@@ -45,6 +45,11 @@ model AdminUser {
   disputeEvidenceRequests DisputeEvidenceRequest[]
   disputeMessages         DisputeMessage[]
   disputeAuditLogs        DisputeAuditLog[]
+  disputeEvidence         DisputeEvidence[]
+
+  // Moderation (reports)
+  assignedReports         Report[]                 @relation("AssignedReports")
+  resolvedReports         Report[]                 @relation("ResolvedReports")
 
   // Verification Management Relations
   reviewedVerificationRequests IdentityVerificationRequest[] @relation("ReviewedVerificationRequests")
@@ -88,6 +93,10 @@ model AdminAuditLog {
   adminId      String
   action       String
   targetUserId String?
+  // Non-user targets: REPORT, PROJECT, AGREEMENT, DISPUTE, TRANSACTION, WITHDRAWAL ...
+  targetType   String?
+  targetId     String?
+  reason       String?
   details      Json?
   ipAddress    String?
   userAgent    String?
@@ -95,6 +104,12 @@ model AdminAuditLog {
 
   admin      AdminUser    @relation(fields: [adminId], references: [id])
   targetUser UserProfile? @relation("UserAdminAuditLogs", fields: [targetUserId], references: [id], onDelete: SetNull)
+
+  @@index([adminId])
+  @@index([targetUserId])
+  @@index([targetType, targetId])
+  @@index([action])
+  @@index([createdAt])
 }
 
 model AdminRoleConfig {

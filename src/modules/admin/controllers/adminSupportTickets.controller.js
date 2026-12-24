@@ -1,3 +1,4 @@
+const { sendError } = require("../../../helpers/appError");
 const supportTicketsService = require("../services/adminSupportTickets.service");
 
 /**
@@ -5,14 +6,13 @@ const supportTicketsService = require("../services/adminSupportTickets.service")
  */
 const getSupportTicketsController = async (req, res) => {
   try {
-    const result = await supportTicketsService.getSupportTickets(req.query);
+    const result = await supportTicketsService.getSupportTickets({ ...req.query, viewerAdminId: req.user.id });
     res.status(200).json({
       message: "Support tickets retrieved successfully",
       data: result,
     });
   } catch (error) {
-    console.error("Error in getSupportTicketsController:", error.message);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Support ticket request failed");
   }
 };
 
@@ -28,11 +28,7 @@ const getSupportTicketByIdController = async (req, res) => {
       data: ticket,
     });
   } catch (error) {
-    console.error("Error in getSupportTicketByIdController:", error.message);
-    if (error.message.includes("not found")) {
-      return res.status(404).json({ error: error.message });
-    }
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Support ticket request failed");
   }
 };
 
@@ -41,14 +37,13 @@ const getSupportTicketByIdController = async (req, res) => {
  */
 const getSupportTicketsSummaryController = async (req, res) => {
   try {
-    const summary = await supportTicketsService.getSupportTicketsSummary();
+    const summary = await supportTicketsService.getSupportTicketsSummary(req.user.id);
     res.status(200).json({
       message: "Support tickets summary retrieved successfully",
       data: summary,
     });
   } catch (error) {
-    console.error("Error in getSupportTicketsSummaryController:", error.message);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Support ticket request failed");
   }
 };
 
@@ -69,11 +64,7 @@ const sendMessageController = async (req, res) => {
       data: result,
     });
   } catch (error) {
-    console.error("Error in sendMessageController:", error.message);
-    if (error.message.includes("not found")) {
-      return res.status(404).json({ error: error.message });
-    }
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Support ticket request failed");
   }
 };
 
@@ -91,11 +82,7 @@ const getConversationHistoryController = async (req, res) => {
       data: history,
     });
   } catch (error) {
-    console.error("Error in getConversationHistoryController:", error.message);
-    if (error.message.includes("not found")) {
-      return res.status(404).json({ error: error.message });
-    }
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Support ticket request failed");
   }
 };
 
@@ -107,8 +94,7 @@ const getSupportHistoryController = async (req, res) => {
       data: result,
     });
   } catch (error) {
-    console.error("Error in getSupportHistoryController:", error.message);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Support ticket request failed");
   }
 };
 
@@ -121,11 +107,7 @@ const getResolutionRecordController = async (req, res) => {
       data: record,
     });
   } catch (error) {
-    console.error("Error in getResolutionRecordController:", error.message);
-    if (error.message.includes("not found")) {
-      return res.status(404).json({ error: error.message });
-    }
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Support ticket request failed");
   }
 };
 
@@ -137,8 +119,7 @@ const generateReportController = async (req, res) => {
       data: report,
     });
   } catch (error) {
-    console.error("Error in generateReportController:", error.message);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Support ticket request failed");
   }
 };
 
@@ -151,8 +132,7 @@ const getResponseResolutionMetricsController = async (req, res) => {
       data: metrics,
     });
   } catch (error) {
-    console.error("Error in getResponseResolutionMetricsController:", error.message);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Support ticket request failed");
   }
 };
 
@@ -165,8 +145,7 @@ const getSupportAuditHistoryController = async (req, res) => {
       data: result,
     });
   } catch (error) {
-    console.error("Error in getSupportAuditHistoryController:", error.message);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Support ticket request failed");
   }
 };
 
@@ -183,8 +162,7 @@ const getTicketAuditHistoryController = async (req, res) => {
       data: result,
     });
   } catch (error) {
-    console.error("Error in getTicketAuditHistoryController:", error.message);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Support ticket request failed");
   }
 };
 
@@ -206,11 +184,7 @@ const assignTicketController = async (req, res) => {
       data: result,
     });
   } catch (error) {
-    console.error("Error in assignTicketController:", error.message);
-    if (error.message.includes("not found")) {
-      return res.status(404).json({ error: error.message });
-    }
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Support ticket request failed");
   }
 };
 const updateTicketStatusController = async (req, res) => {
@@ -229,18 +203,7 @@ const updateTicketStatusController = async (req, res) => {
       data: result,
     });
   } catch (error) {
-    console.error("Error in updateTicketStatusController:", error.message);
-    if (error.message.includes("not found")) {
-      return res.status(404).json({ error: error.message });
-    }
-    if (
-      error.message.includes("Invalid status transition") ||
-      error.message.includes("already in") ||
-      error.message.includes("resolution summary is required")
-    ) {
-      return res.status(400).json({ error: error.message });
-    }
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Support ticket request failed");
   }
 };
 
@@ -259,18 +222,40 @@ const updateTicketCategoryController = async (req, res) => {
       data: result,
     });
   } catch (error) {
-    console.error("Error in updateTicketCategoryController:", error.message);
-    if (error.message.includes("not found")) {
-      return res.status(404).json({ error: error.message });
-    }
-    if (error.message.includes("already set to")) {
-      return res.status(400).json({ error: error.message });
-    }
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Support ticket request failed");
   }
 };
 
+/** PATCH /:id/priority */
+const updateTicketPriorityController = async (req, res) => {
+  try {
+    const ticket = await supportTicketsService.updateTicketPriority(req.params.id, req.user.id, req.body);
+    res.status(200).json({ message: `Ticket priority updated to ${ticket.priority}`, data: ticket });
+  } catch (error) {
+    return sendError(res, error, "Failed to update ticket priority");
+  }
+};
+
+/** GET /assignees */
+const getSupportAssigneesController = async (req, res) => {
+  try {
+    const admins = await supportTicketsService.getSupportAssignees();
+    res.status(200).json({ message: "Assignees retrieved successfully", data: admins });
+  } catch (error) {
+    return sendError(res, error, "Failed to load assignees");
+  }
+};
+
+/** GET /audit-actions: the values accepted by the audit `action` filter. */
+const getSupportAuditActionsController = (req, res) => {
+  const { SUPPORT_AUDIT_ACTIONS } = require("../../../config/constants");
+  res.status(200).json({ message: "Audit actions retrieved successfully", data: Object.values(SUPPORT_AUDIT_ACTIONS) });
+};
+
 module.exports = {
+  updateTicketPriorityController,
+  getSupportAssigneesController,
+  getSupportAuditActionsController,
   getSupportTicketsController,
   getSupportTicketByIdController,
   getSupportTicketsSummaryController,
