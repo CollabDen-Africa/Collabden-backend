@@ -11,6 +11,10 @@ const {
   previewNotificationController,
   getMarketplaceSettingsController,
   updateMarketplaceSettingsController,
+  clearAnnouncementController,
+  getPaymentSettingsController,
+  updatePaymentSettingsController,
+  getSettingsCategoriesController,
 } = require("../controllers/adminSettings.controller");
 const { adminMiddleware } = require("../../../middleware/admin.middleware");
 const { checkPermission } = require("../../../middleware/checkPermission.middleware");
@@ -22,6 +26,8 @@ const {
   notificationSettingsSchema,
   publishAnnouncementSchema,
   marketplaceSettingsSchema,
+  paymentSettingsSchema,
+  clearAnnouncementSchema,
 } = require("../../../schemas/adminSettings.schema");
 const { ADMIN_PERMISSIONS } = require("../../../config/constants");
 const { sendValidationError, zodIssueMessages } = require("../../../helpers/validationError");
@@ -103,19 +109,55 @@ router.patch(
  *       200:
  *         description: History retrieved successfully
  */
+const validateHistoryQuery = (req, res, next) => {
+  const result = getSettingsAuditQuerySchema.safeParse(req.query);
+  if (!result.success) {
+    return sendValidationError(res, zodIssueMessages(result.error));
+  }
+  next();
+};
+
 router.get(
   "/users/history",
   checkPermission(ADMIN_PERMISSIONS.SETTINGS_VIEW),
-  (req, res, next) => {
-    const result = getSettingsAuditQuerySchema.safeParse(req.query);
-
-    if (!result.success) {
-      return sendValidationError(res, zodIssueMessages(result.error));
-    }
-
-    next();
-  },
+  validateHistoryQuery,
   getSettingsAuditHistoryController
+);
+
+/**
+ * @swagger
+ * /api/v1/admin/settings/history:
+ *   get:
+ *     summary: Settings audit history for every group (alias of /users/history)
+ *     description: Same query and response as /users/history. Each log carries `reason` when the change was saved with one.
+ *     tags: [Admin Settings]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200: { description: "{ logs, total, page, limit, totalPages }" }
+ */
+router.get(
+  "/history",
+  checkPermission(ADMIN_PERMISSIONS.SETTINGS_VIEW),
+  validateHistoryQuery,
+  getSettingsAuditHistoryController
+);
+
+/**
+ * @swagger
+ * /api/v1/admin/settings/categories:
+ *   get:
+ *     summary: The fixed list of audit categories and the settings in each
+ *     tags: [Admin Settings]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200: { description: "{ categories: [{ name, settings: [] }] }" }
+ */
+router.get(
+  "/categories",
+  checkPermission(ADMIN_PERMISSIONS.SETTINGS_VIEW),
+  getSettingsCategoriesController
 );
 
 /**
@@ -430,6 +472,64 @@ router.patch(
   checkPermission(ADMIN_PERMISSIONS.SETTINGS_MANAGE),
   validateRequest(marketplaceSettingsSchema),
   updateMarketplaceSettingsController
+);
+
+/**
+ * @swagger
+ * /api/v1/admin/settings/notifications/announcement:
+ *   delete:
+ *     summary: Remove the active announcement
+ *     description: Clears title, body, announcementPublishedAt and announcementPublishedBy and writes an ANNOUNCEMENT_REMOVED audit row. 409 NO_ACTIVE_ANNOUNCEMENT when none is active.
+ *     tags: [Admin Settings]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema: { type: object, properties: { reason: { type: string, maxLength: 500 } } }
+ *     responses:
+ *       200: { description: "{ message, announcement: null }" }
+ */
+router.delete(
+  "/notifications/announcement",
+  checkPermission(ADMIN_PERMISSIONS.SETTINGS_MANAGE),
+  validateRequest(clearAnnouncementSchema),
+  clearAnnouncementController
+);
+
+/**
+ * @swagger
+ * /api/v1/admin/settings/payments:
+ *   get:
+ *     summary: Payment settings (fees, withdrawal limits and approval threshold, processing time, payout hold, payment methods)
+ *     tags: [Admin Settings]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200: { description: PlatformPaymentSettings }
+ *   patch:
+ *     summary: Update payment settings (partial)
+ *     description: >
+ *       Fields: platformFeePercent, escrowProcessingFeePercent, disputeFeeAmount, minWithdrawalAmount,
+ *       maxWithdrawalAmount (null = none), dailyWithdrawalLimit (null = none), withdrawalApprovalThreshold
+ *       (null = never hold), withdrawalProcessingTime, newSellerPayoutHoldDays, cardPaymentsEnabled,
+ *       bankTransferPaymentsEnabled, ussdPaymentsEnabled, walletPaymentsEnabled, reason.
+ *     tags: [Admin Settings]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200: { description: "{ message, settings, changedFields, significantChanges, warnings, warning }" }
+ */
+router.get(
+  "/payments",
+  checkPermission(ADMIN_PERMISSIONS.SETTINGS_VIEW),
+  getPaymentSettingsController
+);
+router.patch(
+  "/payments",
+  checkPermission(ADMIN_PERMISSIONS.SETTINGS_MANAGE),
+  validateRequest(paymentSettingsSchema),
+  updatePaymentSettingsController
 );
 
 module.exports = router;

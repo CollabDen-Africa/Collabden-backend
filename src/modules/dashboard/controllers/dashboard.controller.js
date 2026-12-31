@@ -7,11 +7,14 @@ const {
   getAdminUserStats: getUserStats,
   getAdminProjectStats: getProjectStats,
   getAdminPendingStats: getPendingStats,
+  getAdminFinanceStats: getFinanceStats,
+  adminSearch,
   getRecentActivities: getActivities,
   getPendingActions: getActions
 } = require("../services/dashboard.service");
 const { dashboardSearchQuerySchema } = require("../../../schemas/dashboard.schema");
 const { sendValidationError, zodIssueMessages } = require("../../../helpers/validationError");
+const { sendError } = require("../../../helpers/appError");
 
 // Legacy monolithic user dashboard
 const getDashboardData = async (req, res) => {
@@ -77,62 +80,27 @@ const searchDashboardHandler = async (req, res) => {
   }
 };
 
-// Legacy monolithic admin dashboard
-const getAdminDashboardData = async (req, res) => {
+// Admin widgets. Failures answer a generic 500 (details are logged, never sent).
+const adminHandler = (fn, label) => async (req, res) => {
   try {
-    const data = await getAdminData(req.user);
+    const data = await fn(req);
     res.status(200).json(data);
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, `Failed to load ${label}`);
   }
 };
 
-// Admin dashboard individual widgets
-const getAdminUserStats = async (req, res) => {
-  try {
-    const data = await getUserStats(req.user);
-    res.status(200).json(data);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-};
-
-const getAdminProjectStats = async (req, res) => {
-  try {
-    const data = await getProjectStats(req.user);
-    res.status(200).json(data);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-};
-
-const getAdminPendingStats = async (req, res) => {
-  try {
-    const data = await getPendingStats(req.user);
-    res.status(200).json(data);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-};
-
-const getRecentActivities = async (req, res) => {
-  try {
-    const limit = req.query.limit ? parseInt(req.query.limit, 10) : 10;
-    const data = await getActivities(limit);
-    res.status(200).json(data);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-};
-
-const getPendingActions = async (req, res) => {
-  try {
-    const data = await getActions(req.user);
-    res.status(200).json(data);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-};
+const getAdminDashboardData = adminHandler((req) => getAdminData(req.user), "admin dashboard");
+const getAdminUserStats = adminHandler((req) => getUserStats(req.user), "user stats");
+const getAdminProjectStats = adminHandler((req) => getProjectStats(req.user), "project stats");
+const getAdminPendingStats = adminHandler((req) => getPendingStats(req.user), "pending stats");
+const getAdminFinanceStats = adminHandler((req) => getFinanceStats(req.user, req.query), "finance stats");
+const getRecentActivities = adminHandler(
+  (req) => getActivities(req.user, { limit: req.query.limit, source: req.query.source }),
+  "recent activity"
+);
+const getPendingActions = adminHandler((req) => getActions(req.user, { limit: req.query.limit }), "pending actions");
+const adminSearchHandler = adminHandler((req) => adminSearch(req.user, req.query), "search results");
 
 module.exports = {
   getDashboardData,
@@ -145,4 +113,6 @@ module.exports = {
   getAdminPendingStats,
   getRecentActivities,
   getPendingActions,
+  getAdminFinanceStats,
+  adminSearchHandler,
 };

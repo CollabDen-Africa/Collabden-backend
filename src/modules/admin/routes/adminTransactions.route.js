@@ -2,10 +2,14 @@ const { Router } = require("express");
 const {
   getTransactionsController,
   getTransactionByIdController,
+  flagTransactionController,
+  unflagTransactionController,
 } = require("../controllers/adminTransactions.controller");
 const { adminMiddleware } = require("../../../middleware/admin.middleware");
 const { checkPermission } = require("../../../middleware/checkPermission.middleware");
 const { ADMIN_PERMISSIONS } = require("../../../config/constants");
+const validateRequest = require("../../../middleware/validateRequest");
+const { z } = require("zod");
 
 const router = Router();
 
@@ -94,6 +98,50 @@ router.get(
   "/:id",
   checkPermission(ADMIN_PERMISSIONS.PAYMENTS_VIEW),
   getTransactionByIdController
+);
+
+const flagSchema = z.object({ reason: z.string({ error: "A reason is required" }).trim().min(1, "A reason is required").max(1000) });
+const unflagSchema = z.object({ reason: z.string().trim().max(1000).optional() });
+
+/**
+ * @swagger
+ * /api/v1/admin/transactions/{id}/flag:
+ *   post:
+ *     summary: Flag a transaction for review (never moves money)
+ *     description: Requires payments.manage. 409 ALREADY_FLAGGED when already flagged. Writes a TRANSACTION_FLAGGED audit row.
+ *     tags: [Admin Management - Payments & Escrow]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema: { type: object, required: [reason], properties: { reason: { type: string } } }
+ *     responses:
+ *       200: { description: "{ message, transaction }" }
+ *   delete:
+ *     summary: Remove a transaction's flag
+ *     tags: [Admin Management - Payments & Escrow]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "{ message, transaction }" }
+ */
+router.post(
+  "/:id/flag",
+  checkPermission(ADMIN_PERMISSIONS.PAYMENTS_MANAGE),
+  validateRequest(flagSchema),
+  flagTransactionController
+);
+router.delete(
+  "/:id/flag",
+  checkPermission(ADMIN_PERMISSIONS.PAYMENTS_MANAGE),
+  validateRequest(unflagSchema),
+  unflagTransactionController
 );
 
 module.exports = router;

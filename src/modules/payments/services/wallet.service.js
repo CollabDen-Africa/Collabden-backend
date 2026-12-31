@@ -5,6 +5,52 @@ const flutterwaveService = require("./flutterwave.service");
 const { buildTransactionHistoryWhere } = require("../../../helpers/walletReports");
 
 /**
+ * The link columns (projectId, escrowId, milestoneId, disputeId) for a
+ * transaction, taken from its metadata, so admins can join a transaction to
+ * what it paid for without parsing JSON.
+ */
+const transactionLinks = (metadata = {}) => {
+  const links = {};
+  for (const key of ["projectId", "escrowId", "milestoneId", "disputeId"]) {
+    if (metadata && typeof metadata[key] === "string" && metadata[key]) links[key] = metadata[key];
+  }
+  return links;
+};
+
+/**
+ * Credit a wallet inside an existing transaction (`tx`). Uses an atomic
+ * increment so concurrent credits can't overwrite each other.
+ * Returns { transaction, wallet }.
+ */
+const creditWalletTx = async (tx, { userId, amount, type, reference, description = null, metadata = {} }) => {
+  await tx.wallet.upsert({
+    where: { userId },
+    update: {},
+    create: { userId, balance: 0, currency: "NGN" },
+  });
+  const wallet = await tx.wallet.update({
+    where: { userId },
+    data: { balance: { increment: Number(amount) } },
+  });
+  const balanceAfter = Number(wallet.balance);
+  const transaction = await tx.transaction.create({
+    data: {
+      userId,
+      type,
+      status: "COMPLETED",
+      amount: Number(amount),
+      balanceBefore: balanceAfter - Number(amount),
+      balanceAfter,
+      reference,
+      description,
+      metadata,
+      ...transactionLinks(metadata),
+    },
+  });
+  return { transaction, wallet };
+};
+
+/**
  * Get or create a wallet for a user.
  * Wallets are lazily created on first payment interaction.
  *
@@ -131,6 +177,7 @@ const creditWallet = async (userId, amount, type, reference, description = null,
         reference,
         description,
         metadata,
+        ...transactionLinks(metadata),
       },
     });
 
@@ -185,6 +232,7 @@ const debitWallet = async (userId, amount, type, reference, description = null, 
         reference,
         description,
         metadata,
+        ...transactionLinks(metadata),
       },
     });
 
@@ -486,6 +534,8 @@ const processWebhook = async (payload, hash) => {
 };
 
 module.exports = {
+  transactionLinks,
+  creditWalletTx,
   getOrCreateWallet,
   getWalletBalance,
   getTransactionHistory,

@@ -60,10 +60,16 @@ model Project {
   applications        ProjectApplication[]
   metadata      Json?                 @default("{}")
   isDeleted     Boolean               @default(false)
+  // Admin moderation of the posting, separate from the owner's openToCollaborators.
+  moderationStatus   ModerationStatus @default(ACTIVE)
+  moderationReason   String?
+  moderatedAt        DateTime?
+  moderatedByAdminId String?
   createdAt     DateTime              @default(now())
   updatedAt     DateTime              @updatedAt
 
   // Administrative Actions
+  transactions  Transaction[]
   disputes      Dispute[]
   reports       Report[]
   adminNotes    AdminNote[]

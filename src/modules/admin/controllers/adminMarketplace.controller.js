@@ -1,3 +1,4 @@
+const { sendError } = require("../../../helpers/appError");
 const marketplaceService = require("../services/adminMarketplace.service");
 
 /**
@@ -11,8 +12,7 @@ const getListingsController = async (req, res) => {
       data: result,
     });
   } catch (error) {
-    console.error("Error in getListingsController:", error.message);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Marketplace request failed");
   }
 };
 
@@ -28,11 +28,7 @@ const getCollaboratorDetailsController = async (req, res) => {
       data: profile,
     });
   } catch (error) {
-    console.error("Error in getCollaboratorDetailsController:", error.message);
-    if (error.message.includes("not found")) {
-      return res.status(404).json({ error: error.message });
-    }
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Marketplace request failed");
   }
 };
 
@@ -48,11 +44,7 @@ const getProjectPostingDetailsController = async (req, res) => {
       data: project,
     });
   } catch (error) {
-    console.error("Error in getProjectPostingDetailsController:", error.message);
-    if (error.message.includes("not found")) {
-      return res.status(404).json({ error: error.message });
-    }
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Marketplace request failed");
   }
 };
 
@@ -67,8 +59,7 @@ const getReportsController = async (req, res) => {
       data: result,
     });
   } catch (error) {
-    console.error("Error in getReportsController:", error.message);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Marketplace request failed");
   }
 };
 
@@ -84,11 +75,7 @@ const getReportByIdController = async (req, res) => {
       data: report,
     });
   } catch (error) {
-    console.error("Error in getReportByIdController:", error.message);
-    if (error.message.includes("not found")) {
-      return res.status(404).json({ error: error.message });
-    }
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Marketplace request failed");
   }
 };
 
@@ -107,11 +94,7 @@ const updateReportStatusController = async (req, res) => {
       data: report,
     });
   } catch (error) {
-    console.error("Error in updateReportStatusController:", error.message);
-    if (error.message.includes("not found")) {
-      return res.status(404).json({ error: error.message });
-    }
-    res.status(400).json({ error: error.message });
+    return sendError(res, error, "Marketplace request failed");
   }
 };
 
@@ -127,11 +110,7 @@ const addMarketplaceNoteController = async (req, res) => {
       data: note,
     });
   } catch (error) {
-    console.error("Error in addMarketplaceNoteController:", error.message);
-    if (error.message.includes("not found")) {
-      return res.status(404).json({ error: error.message });
-    }
-    res.status(400).json({ error: error.message });
+    return sendError(res, error, "Marketplace request failed");
   }
 };
 
@@ -158,11 +137,7 @@ const moderateProfileController = async (req, res) => {
       data: profile,
     });
   } catch (error) {
-    console.error("Error in moderateProfileController:", error.message);
-    if (error.message.includes("not found")) {
-      return res.status(404).json({ error: error.message });
-    }
-    res.status(400).json({ error: error.message });
+    return sendError(res, error, "Marketplace request failed");
   }
 };
 
@@ -189,11 +164,7 @@ const moderateProjectController = async (req, res) => {
       data: project,
     });
   } catch (error) {
-    console.error("Error in moderateProjectController:", error.message);
-    if (error.message.includes("not found")) {
-      return res.status(404).json({ error: error.message });
-    }
-    res.status(400).json({ error: error.message });
+    return sendError(res, error, "Marketplace request failed");
   }
 };
 
@@ -208,8 +179,7 @@ const getMarketplaceAuditHistoryController = async (req, res) => {
       data: result,
     });
   } catch (error) {
-    console.error("Error in getMarketplaceAuditHistoryController:", error.message);
-    res.status(500).json({ error: error.message });
+    return sendError(res, error, "Marketplace request failed");
   }
 };
 

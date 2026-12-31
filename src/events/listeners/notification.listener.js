@@ -783,7 +783,7 @@ const handleUserModerated = async ({ userId, action, reason }) => {
     userId,
     title: `Account Moderation Update`,
     message: `Your account status has been updated to "${action}". Reason: ${reason}`,
-    type: "STATUS_UPDATE",
+    type: "ACCOUNT_MODERATED",
     link: `/settings/profile`,
   });
 

@@ -626,6 +626,7 @@ const browseCollaborators = async (req, res) => {
 
     const filters = {
       openToCollaborate: true,
+      marketplaceStatus: "ACTIVE",
     };
 
     if (skills) {

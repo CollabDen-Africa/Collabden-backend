@@ -1,3 +1,4 @@
+const { sendError } = require("../../../helpers/appError");
 const {
   createAdmin,
   getAdmins,
@@ -145,10 +146,6 @@ const moderateUserController = async (req, res) => {
   try {
     const { id } = req.params;
     const { action, reason, notes } = req.body;
-    
-    if (!action || !reason) {
-      return res.status(400).json({ error: "Action and reason are required." });
-    }
 
     const updatedUser = await moderateUser(
       id,
@@ -165,8 +162,7 @@ const moderateUserController = async (req, res) => {
       data: updatedUser,
     });
   } catch (error) {
-    console.error("Error moderating user:", error);
-    res.status(500).json({ error: error.message || "Failed to moderate user." });
+    sendError(res, error, "Failed to moderate user.");
   }
 };
 

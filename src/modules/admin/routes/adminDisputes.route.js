@@ -2,6 +2,7 @@ const { Router } = require("express");
 const {
   getDisputesController,
   getDisputeByIdController,
+  getDisputeAssigneesController,
   assignDisputeController,
   updateDisputeStatusController,
   addDisputeNoteController,
@@ -113,6 +114,25 @@ router.get(
  *       404:
  *         description: Dispute not found
  */
+/**
+ * @swagger
+ * /api/v1/admin/disputes/assignees:
+ *   get:
+ *     summary: Active admins for the dispute assign dropdown
+ *     description: "Requires disputes.view (not admins.view). Returns { assignees: [{ id, email, role, canManageDisputes }] }."
+ *     tags: [Admin Management - Payment & Platform Disputes]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: List of active admins
+ */
+router.get(
+  "/assignees",
+  checkPermission(ADMIN_PERMISSIONS.DISPUTES_VIEW),
+  getDisputeAssigneesController
+);
+
 router.get(
   "/:id",
   checkPermission(ADMIN_PERMISSIONS.DISPUTES_VIEW),
@@ -181,7 +201,11 @@ router.patch(
  *             properties:
  *               status:
  *                 type: string
- *                 enum: [OPEN, UNDER_REVIEW, AWAITING_RESPONSE, RESOLVED, CLOSED]
+ *                 enum: [OPEN, UNDER_REVIEW, AWAITING_RESPONSE, CLOSED]
+ *                 description: RESOLVED is only reached by recording a decision (409 DECISION_REQUIRED). Invalid transitions return 409 INVALID_TRANSITION.
+ *               reason:
+ *                 type: string
+ *                 description: Stored on the audit row.
  *     responses:
  *       200:
  *         description: Dispute status updated successfully
@@ -306,6 +330,10 @@ router.get(
  *             properties:
  *               message:
  *                 type: string
+ *               recipient:
+ *                 type: string
+ *                 enum: [COMPLAINANT, RESPONDENT, BOTH]
+ *                 default: BOTH
  *               attachments:
  *                 type: array
  *                 items:
@@ -369,15 +397,18 @@ router.get(
  *             type: object
  *             required:
  *               - requestedFrom
- *               - requestDetails
+ *               - description
  *             properties:
  *               requestedFrom:
  *                 type: string
- *               requestDetails:
+ *                 enum: [COMPLAINANT, RESPONDENT, BOTH]
+ *               description:
  *                 type: string
- *               dueDate:
+ *                 description: "`requestDetails` is accepted as an alias."
+ *               deadline:
  *                 type: string
  *                 format: date-time
+ *                 description: "`dueDate` is accepted as an alias. Must be in the future."
  *     responses:
  *       201:
  *         description: Evidence requested successfully
@@ -411,14 +442,25 @@ router.post(
  *             type: object
  *             required:
  *               - resolutionSummary
- *               - outcome
+ *               - favoredParty
  *             properties:
- *               resolutionSummary:
+ *               favoredParty:
  *                 type: string
- *               outcome:
+ *                 enum: [CLIENT, COLLABORATOR, SPLIT, NONE]
+ *                 description: "`outcome` is accepted as an alias."
+ *               resolutionSummary:
  *                 type: string
  *               supportingNotes:
  *                 type: string
+ *               notifyParties:
+ *                 type: boolean
+ *                 default: true
+ *               clientRefundAmount:
+ *                 type: number
+ *                 description: NGN. CLIENT refund must equal the milestone total; SPLIT amounts must add up to it.
+ *               collaboratorPayoutAmount:
+ *                 type: number
+ *                 description: NGN, total across the milestone's collaborators (shared equally). SPLIT only.
  *               financialAdjustment:
  *                 type: object
  *     responses:
@@ -429,7 +471,7 @@ router.post(
  */
 router.post(
   "/:id/decision",
-  checkPermission(ADMIN_PERMISSIONS.DISPUTES_MANAGE),
+  checkPermission(ADMIN_PERMISSIONS.DISPUTES_DECIDE),
   validateRequest(createDisputeDecisionSchema),
   recordDisputeDecisionController
 );

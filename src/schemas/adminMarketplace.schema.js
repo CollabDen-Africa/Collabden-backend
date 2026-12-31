@@ -1,24 +1,26 @@
 const { z } = require("zod");
 
 const moderateMarketplaceProfileSchema = z.object({
-  action: z.enum(["RESTRICT", "REMOVE", "RESTORE", "SUSPEND"], {
-    errorMap: () => ({ message: "Action must be RESTRICT, REMOVE, RESTORE, or SUSPEND" }),
-  }),
+  action: z.preprocess((v) => (typeof v === "string" ? v.toUpperCase() : v), z.enum(["RESTRICT", "HIDE", "REMOVE", "RESTORE", "SUSPEND"], {
+    error: "Action must be RESTRICT, HIDE, REMOVE or RESTORE",
+  })),
   reason: z.string().min(1, "Reason is required"),
+  notes: z.string().max(2000).optional(),
   notifyUser: z.boolean().optional().default(true),
 });
 
 const moderateMarketplaceProjectSchema = z.object({
-  action: z.enum(["RESTRICT", "REMOVE", "RESTORE", "APPROVE", "REJECT"], {
-    errorMap: () => ({ message: "Action must be RESTRICT, REMOVE, RESTORE, APPROVE, or REJECT" }),
-  }),
+  action: z.preprocess((v) => (typeof v === "string" ? v.toUpperCase() : v), z.enum(["RESTRICT", "HIDE", "REMOVE", "RESTORE", "APPROVE", "REJECT"], {
+    error: "Action must be RESTRICT, HIDE, REMOVE, RESTORE, APPROVE or REJECT",
+  })),
   reason: z.string().min(1, "Reason is required"),
+  notes: z.string().max(2000).optional(),
   notifyOwner: z.boolean().optional().default(true),
 });
 
 const updateMarketplaceReportStatusSchema = z.object({
   status: z.enum(["OPEN", "REVIEWED", "ACTION_TAKEN", "DISMISSED"], {
-    errorMap: () => ({ message: "Status must be OPEN, REVIEWED, ACTION_TAKEN, or DISMISSED" }),
+    error: "Status must be OPEN, REVIEWED, ACTION_TAKEN, or DISMISSED",
   }),
 });
 

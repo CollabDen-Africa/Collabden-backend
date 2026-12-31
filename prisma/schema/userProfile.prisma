@@ -11,6 +11,14 @@ enum ConnectionStatus {
   REJECTED
 }
 
+// Moderation state of content (projects, agreements, marketplace profiles).
+enum ModerationStatus {
+  ACTIVE
+  RESTRICTED
+  HIDDEN
+  REMOVED
+}
+
 enum AccountStatus {
   ACTIVE
   DEACTIVATED
@@ -66,6 +74,10 @@ model UserProfile {
   socialLinks             String[]
   phoneNumber             String?
   openToCollaborate       Boolean               @default(false)
+  // Marketplace-only moderation: hides the profile from the marketplace without touching the account.
+  marketplaceStatus       ModerationStatus      @default(ACTIVE)
+  marketplaceStatusReason String?
+  marketplaceModeratedAt  DateTime?
   displayNameMode         DisplayNameMode       @default(LEGAL)
   whoCanMessage           MessagePrivacy        @default(EVERYONE)
   showLocation            Boolean               @default(true)
@@ -166,6 +178,8 @@ model UserProfile {
   disputeEvidenceRequests DisputeEvidenceRequest[]
   sentDisputeMessages     DisputeMessage[]
   disputeAuditLogs        DisputeAuditLog[]
+  disputeEvidence         DisputeEvidence[]
+  supportTicketMessages   SupportTicketMessage[] @relation("UserSupportTicketMessages")
 
   // Agreement Permissions
   agreementPermissions AgreementPermission[]

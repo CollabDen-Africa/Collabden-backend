@@ -1,6 +1,11 @@
 const { Router } = require("express");
 const securityController = require("../controllers/security.controller");
 const { authMiddleware } = require("../../../middleware/auth.middleware");
+const userSupport = require("../services/userSupport.service");
+const { sendError } = require("../../../helpers/appError");
+const validateRequest = require("../../../middleware/validateRequest");
+const { rateLimitPerUser } = require("../../../middleware/rateLimit.middleware");
+const { z } = require("zod");
 
 const router = Router();
 
@@ -177,5 +182,76 @@ router.get("/data-export/:id", securityController.checkDataExportStatus);
  *         description: Unauthorized
  */
 router.post("/support-request", securityController.createSupportTicket);
+
+/**
+ * @swagger
+ * /api/v1/user/security/support-requests:
+ *   get:
+ *     summary: My support tickets
+ *     tags: [Security]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200: { description: "{ tickets, total, page, limit, totalPages }" }
+ */
+router.get("/support-requests", async (req, res) => {
+  try {
+    res.status(200).json(await userSupport.listMyTickets(req.user.id, req.query));
+  } catch (error) {
+    sendError(res, error, "Failed to fetch support tickets");
+  }
+});
+
+/**
+ * @swagger
+ * /api/v1/user/security/support-requests/{id}:
+ *   get:
+ *     summary: One of my support tickets with its public conversation
+ *     tags: [Security]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "Ticket with messages [{ id, message, senderType: ADMIN | USER, senderName, createdAt }]" }
+ */
+router.get("/support-requests/:id", async (req, res) => {
+  try {
+    res.status(200).json(await userSupport.getMyTicket(req.user.id, req.params.id));
+  } catch (error) {
+    sendError(res, error, "Failed to fetch support ticket");
+  }
+});
+
+/**
+ * @swagger
+ * /api/v1/user/security/support-requests/{id}/messages:
+ *   post:
+ *     summary: Reply on my support ticket (reopens a RESOLVED ticket)
+ *     tags: [Security]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema: { type: object, required: [message], properties: { message: { type: string } } }
+ *     responses:
+ *       201: { description: "{ message, ticketStatus }" }
+ */
+router.post(
+  "/support-requests/:id/messages",
+  rateLimitPerUser({ name: "support-replies", max: 30, windowSeconds: 3600 }),
+  validateRequest(z.object({ message: z.string({ error: "Message is required" }).trim().min(1, "Message is required").max(5000) })),
+  async (req, res) => {
+    try {
+      res.status(201).json(await userSupport.replyToMyTicket(req.user.id, req.params.id, req.body));
+    } catch (error) {
+      sendError(res, error, "Failed to send reply");
+    }
+  }
+);
 
 module.exports = router;

@@ -4,6 +4,27 @@ const {
   getSubscriptionPayments,
   getSubscriptionPaymentById,
 } = require("../services/adminWithdrawals.service");
+const payments = require("../services/adminPayments.service");
+const { sendError } = require("../../../helpers/appError");
+const { auditContextFrom } = require("../../../helpers/adminAudit");
+
+const approveWithdrawalController = async (req, res) => {
+  try {
+    const withdrawal = await payments.approveWithdrawal(req.user.id, req.params.id, req.body || {}, auditContextFrom(req));
+    res.status(200).json({ message: "Withdrawal approved and sent for payout", withdrawal });
+  } catch (error) {
+    sendError(res, error, "Failed to approve withdrawal");
+  }
+};
+
+const declineWithdrawalController = async (req, res) => {
+  try {
+    const withdrawal = await payments.declineWithdrawal(req.user.id, req.params.id, req.body || {}, auditContextFrom(req));
+    res.status(200).json({ message: "Withdrawal declined and funds returned", withdrawal });
+  } catch (error) {
+    sendError(res, error, "Failed to decline withdrawal");
+  }
+};
 
 const getWithdrawalsController = async (req, res) => {
   try {
@@ -32,8 +53,7 @@ const getWithdrawalsController = async (req, res) => {
     const data = await getWithdrawals(filters);
     res.status(200).json(data);
   } catch (error) {
-    console.error("Error in getWithdrawalsController:", error);
-    res.status(500).json({ error: error.message || "Failed to fetch withdrawals" });
+    sendError(res, error, "Failed to fetch withdrawals");
   }
 };
 
@@ -43,10 +63,7 @@ const getWithdrawalByIdController = async (req, res) => {
     const withdrawal = await getWithdrawalById(id);
     res.status(200).json(withdrawal);
   } catch (error) {
-    console.error("Error in getWithdrawalByIdController:", error);
-    res.status(error.message === "Withdrawal request not found" ? 404 : 500).json({
-      error: error.message || "Failed to fetch withdrawal details",
-    });
+    sendError(res, error, "Failed to fetch withdrawal details");
   }
 };
 
@@ -81,8 +98,7 @@ const getSubscriptionPaymentsController = async (req, res) => {
     const data = await getSubscriptionPayments(filters);
     res.status(200).json(data);
   } catch (error) {
-    console.error("Error in getSubscriptionPaymentsController:", error);
-    res.status(500).json({ error: error.message || "Failed to fetch subscription payments" });
+    sendError(res, error, "Failed to fetch subscription payments");
   }
 };
 
@@ -92,14 +108,13 @@ const getSubscriptionPaymentByIdController = async (req, res) => {
     const invoice = await getSubscriptionPaymentById(id);
     res.status(200).json(invoice);
   } catch (error) {
-    console.error("Error in getSubscriptionPaymentByIdController:", error);
-    res.status(error.message === "Subscription payment record not found" ? 404 : 500).json({
-      error: error.message || "Failed to fetch subscription payment details",
-    });
+    sendError(res, error, "Failed to fetch subscription payment details");
   }
 };
 
 module.exports = {
+  approveWithdrawalController,
+  declineWithdrawalController,
   getWithdrawalsController,
   getWithdrawalByIdController,
   getSubscriptionPaymentsController,

@@ -1,6 +1,9 @@
 const prisma = require("../../../config/prismaClient");
 const { publishEvent } = require("../../../events/publisher");
 const EVENT_TYPES = require("../../../events/eventTypes");
+const { logAdminAction, ADMIN_AUDIT_TARGETS } = require("../../../helpers/adminAudit");
+const { notifyUser, notifyUsers } = require("../../../helpers/userNotify");
+const { badRequest, notFound, conflict } = require("../../../helpers/appError");
 
 /**
  * Retrieve collaborator profiles and project postings with summary counts, pagination, sorting, search, and filtering.
@@ -13,6 +16,9 @@ const getMarketplaceListings = async (filters = {}) => {
     type = "all", // "all", "profiles", "projects"
     search,
     profileStatus,
+    marketplaceStatus,
+    moderationStatus,
+    approvalStatus,
     openToCollaborate,
     projectStatus,
     reportStatus,
@@ -38,6 +44,10 @@ const getMarketplaceListings = async (filters = {}) => {
   }
   if (profileStatus && profileStatus !== "All") {
     profileWhere.accountStatus = profileStatus.toUpperCase();
+  }
+  // Marketplace visibility set by moderation (ACTIVE | RESTRICTED | HIDDEN | REMOVED).
+  if (marketplaceStatus && marketplaceStatus !== "All") {
+    profileWhere.marketplaceStatus = String(marketplaceStatus).toUpperCase();
   }
   if (openToCollaborate !== undefined && openToCollaborate !== "All") {
     profileWhere.openToCollaborate = openToCollaborate === "true" || openToCollaborate === true;
@@ -74,6 +84,12 @@ const getMarketplaceListings = async (filters = {}) => {
   } else {
     projectWhere.isDeleted = false;
   }
+  if (moderationStatus && moderationStatus !== "All") {
+    projectWhere.moderationStatus = String(moderationStatus).toUpperCase();
+  }
+  if (approvalStatus && approvalStatus !== "All") {
+    projectWhere.metadata = { path: ["listingApprovalStatus"], equals: String(approvalStatus).toUpperCase() };
+  }
   if (reportStatus && reportStatus !== "All") {
     if (reportStatus === "HAS_REPORTS") {
       projectWhere.reports = { some: {} };
@@ -105,6 +121,9 @@ const getMarketplaceListings = async (filters = {}) => {
     statsPublicProjects,
     statsReportedProfiles,
     statsReportedProjects,
+    statsPendingReview,
+    statsModeratedProfiles,
+    statsModeratedProjects,
   ] = await Promise.all([
     fetchProfiles ? prisma.userProfile.count({ where: profileWhere }) : 0,
     fetchProfiles
@@ -127,6 +146,8 @@ const getMarketplaceListings = async (filters = {}) => {
             identityVerified: true,
             openToCollaborate: true,
             accountStatus: true,
+            marketplaceStatus: true,
+            marketplaceStatusReason: true,
             tier: true,
             createdAt: true,
             lastActiveAt: true,
@@ -174,6 +195,11 @@ const getMarketplaceListings = async (filters = {}) => {
     prisma.project.count({ where: { visibility: "PUBLIC", isDeleted: false } }),
     prisma.report.count({ where: { reportedUserId: { not: null }, status: "OPEN" } }),
     prisma.report.count({ where: { projectId: { not: null }, status: "OPEN" } }),
+    prisma.project.count({
+      where: { isDeleted: false, metadata: { path: ["listingApprovalStatus"], equals: "PENDING" } },
+    }),
+    prisma.userProfile.count({ where: { marketplaceStatus: { not: "ACTIVE" } } }),
+    prisma.project.count({ where: { moderationStatus: { not: "ACTIVE" } } }),
   ]);
 
   return {
@@ -184,6 +210,10 @@ const getMarketplaceListings = async (filters = {}) => {
       totalPublicProjects: statsPublicProjects,
       reportedProfilesCount: statsReportedProfiles,
       reportedProjectsCount: statsReportedProjects,
+      // Listings waiting for approval (only used when listingApprovalRequired is on).
+      pendingReviewCount: statsPendingReview,
+      moderatedProfilesCount: statsModeratedProfiles,
+      moderatedProjectsCount: statsModeratedProjects,
     },
     profiles: fetchProfiles
       ? {
@@ -233,6 +263,9 @@ const getCollaboratorProfileDetails = async (id) => {
       identityVerified: true,
       tier: true,
       accountStatus: true,
+      marketplaceStatus: true,
+      marketplaceStatusReason: true,
+      marketplaceModeratedAt: true,
       lastActiveAt: true,
       createdAt: true,
       updatedAt: true,
@@ -316,7 +349,7 @@ const getCollaboratorProfileDetails = async (id) => {
   });
 
   if (!profile) {
-    throw new Error("Collaborator profile not found");
+    throw notFound("Collaborator profile not found", "PROFILE_NOT_FOUND");
   }
 
   return profile;
@@ -403,7 +436,7 @@ const getProjectPostingDetails = async (id) => {
   });
 
   if (!project) {
-    throw new Error("Project posting not found");
+    throw notFound("Project posting not found", "PROJECT_NOT_FOUND");
   }
 
   // Application Activity Summary
@@ -551,7 +584,7 @@ const getMarketplaceReportById = async (reportId) => {
   });
 
   if (!report) {
-    throw new Error("Report not found");
+    throw notFound("Report not found", "REPORT_NOT_FOUND");
   }
 
   return report;
@@ -564,12 +597,12 @@ const getMarketplaceReportById = async (reportId) => {
 const updateMarketplaceReportStatus = async (adminId, reportId, status) => {
   const validStatuses = ["OPEN", "REVIEWED", "ACTION_TAKEN", "DISMISSED"];
   if (!validStatuses.includes(status)) {
-    throw new Error(`Invalid report status. Must be one of: ${validStatuses.join(", ")}`);
+    throw badRequest(`Invalid report status. Must be one of: ${validStatuses.join(", ")}`, "INVALID_STATUS");
   }
 
   const existingReport = await prisma.report.findUnique({ where: { id: reportId } });
   if (!existingReport) {
-    throw new Error("Report not found");
+    throw notFound("Report not found", "REPORT_NOT_FOUND");
   }
 
   const result = await prisma.$transaction(async (tx) => {
@@ -611,17 +644,17 @@ const addMarketplaceNote = async (adminId, payload) => {
   const { content, targetUserId, targetProjectId } = payload;
 
   if (!targetUserId && !targetProjectId) {
-    throw new Error("Either targetUserId or targetProjectId must be provided");
+    throw badRequest("Either targetUserId or targetProjectId must be provided", "TARGET_REQUIRED");
   }
 
   if (targetUserId) {
     const user = await prisma.userProfile.findUnique({ where: { id: targetUserId } });
-    if (!user) throw new Error("Target user profile not found");
+    if (!user) throw notFound("Target user profile not found", "PROFILE_NOT_FOUND");
   }
 
   if (targetProjectId) {
     const project = await prisma.project.findUnique({ where: { id: targetProjectId } });
-    if (!project) throw new Error("Target project posting not found");
+    if (!project) throw notFound("Target project posting not found", "PROJECT_NOT_FOUND");
   }
 
   const note = await prisma.adminNote.create({
@@ -657,112 +690,116 @@ const addMarketplaceNote = async (adminId, payload) => {
   return note;
 };
 
+const PROFILE_ACTIONS = {
+  // marketplaceStatus only: the account itself keeps working (login, projects, payments).
+  RESTRICT: { status: "RESTRICTED", openToCollaborate: false },
+  HIDE: { status: "HIDDEN", openToCollaborate: false },
+  REMOVE: { status: "REMOVED", openToCollaborate: false },
+  RESTORE: { status: "ACTIVE", openToCollaborate: true },
+};
+
+const PROJECT_ACTIONS = {
+  RESTRICT: { status: "RESTRICTED", openToCollaborators: false },
+  HIDE: { status: "HIDDEN", openToCollaborators: false },
+  REMOVE: { status: "REMOVED", openToCollaborators: false },
+  RESTORE: { status: "ACTIVE" },
+};
+
+const PAST = { RESTRICT: "restricted", HIDE: "hidden", REMOVE: "removed", RESTORE: "restored", APPROVE: "approved", REJECT: "rejected" };
+
 /**
- * Moderate a marketplace collaborator profile (Restrict, Remove/Suspend, Restore).
- * FR: FRA32, FRA33 | NFR: NFRA20, NFRA22
+ * Moderate a collaborator's marketplace listing: RESTRICT | HIDE | REMOVE | RESTORE.
+ * Changes UserProfile.marketplaceStatus only; the account status is untouched.
+ * (Account-level suspension/ban lives under /admin/users/:id/moderate.)
+ * SUSPEND is accepted as a legacy alias for REMOVE.
  */
 const moderateCollaboratorProfile = async (adminId, profileId, payload, ipAddress = null, userAgent = null) => {
-  const { action, reason, notifyUser = true } = payload;
+  const action = String(payload.action || "").toUpperCase() === "SUSPEND" ? "REMOVE" : String(payload.action || "").toUpperCase();
+  const { reason, notes, notifyUser: shouldNotify = true } = payload;
+  const plan = PROFILE_ACTIONS[action];
+  if (!plan) throw badRequest("Invalid moderation action for profile", "INVALID_ACTION");
 
   const profile = await prisma.userProfile.findUnique({
     where: { id: profileId },
-    select: { id: true, displayName: true, email: true, accountStatus: true, openToCollaborate: true, tokenVersion: true },
+    select: { id: true, displayName: true, email: true, accountStatus: true, openToCollaborate: true, marketplaceStatus: true },
   });
-
-  if (!profile) {
-    throw new Error("Collaborator profile not found");
-  }
-
-  let newStatus = profile.accountStatus;
-  let newOpenToCollab = profile.openToCollaborate;
-  let shouldInvalidateToken = false;
-
-  switch (action) {
-    case "RESTRICT":
-      newStatus = "RESTRICTED";
-      break;
-    case "REMOVE":
-    case "SUSPEND":
-      newStatus = "SUSPENDED";
-      newOpenToCollab = false;
-      shouldInvalidateToken = true;
-      break;
-    case "RESTORE":
-      newStatus = "ACTIVE";
-      newOpenToCollab = true;
-      break;
-    default:
-      throw new Error("Invalid moderation action for profile");
+  if (!profile) throw notFound("Collaborator profile not found", "PROFILE_NOT_FOUND");
+  if (profile.marketplaceStatus === plan.status) {
+    throw conflict(`Profile marketplace status is already ${plan.status}`, "NO_CHANGE");
   }
 
   const result = await prisma.$transaction(async (tx) => {
-    const updateData = {
-      accountStatus: newStatus,
-      openToCollaborate: newOpenToCollab,
-    };
-    if (shouldInvalidateToken) {
-      updateData.tokenVersion = profile.tokenVersion + 1;
-    }
-
     const updatedProfile = await tx.userProfile.update({
       where: { id: profileId },
-      data: updateData,
+      data: {
+        marketplaceStatus: plan.status,
+        marketplaceStatusReason: action === "RESTORE" ? null : reason,
+        marketplaceModeratedAt: new Date(),
+        openToCollaborate: plan.openToCollaborate,
+      },
       select: {
         id: true,
         displayName: true,
         email: true,
         accountStatus: true,
         openToCollaborate: true,
+        marketplaceStatus: true,
+        marketplaceStatusReason: true,
+        marketplaceModeratedAt: true,
       },
     });
 
-    await tx.adminAuditLog.create({
-      data: {
+    await logAdminAction(
+      {
         adminId,
         action: `MARKETPLACE_PROFILE_${action}`,
         targetUserId: profileId,
+        targetType: ADMIN_AUDIT_TARGETS.USER,
+        targetId: profileId,
+        reason,
         details: {
           actionPerformed: action,
           reason,
-          previousStatus: profile.accountStatus,
-          newStatus,
+          notes: notes || null,
+          previousMarketplaceStatus: profile.marketplaceStatus,
+          newMarketplaceStatus: plan.status,
           previousOpenToCollaborate: profile.openToCollaborate,
-          newOpenToCollaborate: newOpenToCollab,
+          newOpenToCollaborate: plan.openToCollaborate,
         },
         ipAddress,
         userAgent,
       },
-    });
-
-    if (notifyUser) {
-      await tx.notification.create({
-        data: {
-          userId: profileId,
-          title: `Marketplace Profile ${action === "RESTORE" ? "Restored" : "Moderated"}`,
-          message: `Your marketplace profile status has been updated to ${newStatus}. Reason: ${reason}`,
-          type: "SYSTEM",
-        },
-      });
-    }
+      tx
+    );
 
     return updatedProfile;
   });
 
-  await publishEvent(EVENT_TYPES.USER_MODERATED, {
-    userId: profileId,
-    action: `MARKETPLACE_${action}`,
-    reason,
-  });
+  if (shouldNotify) {
+    await notifyUser({
+      userId: profileId,
+      title: `Marketplace profile ${PAST[action]}`,
+      message:
+        action === "RESTORE"
+          ? "Your marketplace profile is visible again."
+          : `Your marketplace profile was ${PAST[action]} by moderation. Reason: ${reason}`,
+      type: "CONTENT_MODERATED",
+      email: action !== "RESTORE",
+    });
+  }
 
   return result;
 };
 
 /**
- * Moderate a marketplace project posting (Restrict, Remove, Restore).
- * FR: FRA32, FRA33 | NFR: NFRA20, NFRA22
+ * Moderate a project posting: RESTRICT | HIDE | REMOVE | RESTORE set
+ * Project.moderationStatus (the project itself is never deleted, so its
+ * workspace, escrow and history stay intact). APPROVE | REJECT set the
+ * listing approval status.
  */
 const moderateProjectPosting = async (adminId, projectId, payload, ipAddress = null, userAgent = null) => {
-  const { action, reason, notifyOwner = true } = payload;
+  const action = String(payload.action || "").toUpperCase();
+  const { reason, notes, notifyOwner = true } = payload;
 
   const project = await prisma.project.findUnique({
     where: { id: projectId },
@@ -771,45 +808,26 @@ const moderateProjectPosting = async (adminId, projectId, payload, ipAddress = n
       collaborators: { where: { isActive: true }, select: { userId: true } },
     },
   });
+  if (!project) throw notFound("Project posting not found", "PROJECT_NOT_FOUND");
 
-  if (!project) {
-    throw new Error("Project posting not found");
-  }
-
-  let updateData = {};
-  let metadataAction = null;
-  switch (action) {
-    case "RESTRICT":
-      updateData = { openToCollaborators: false };
-      break;
-    case "REMOVE":
-      updateData = { isDeleted: true, openToCollaborators: false };
-      break;
-    case "RESTORE":
-      updateData = { isDeleted: false, openToCollaborators: true };
-      break;
-    case "APPROVE":
-      metadataAction = "APPROVED";
-      break;
-    case "REJECT":
-      metadataAction = "REJECTED";
-      break;
-    default:
-      throw new Error("Invalid moderation action for project posting");
-  }
-
-  if (metadataAction) {
-    const currentProject = await prisma.project.findUnique({
-      where: { id: projectId },
-      select: { metadata: true },
-    });
-    const existingMeta =
-      currentProject?.metadata && typeof currentProject.metadata === "object"
-        ? currentProject.metadata
-        : {};
+  let updateData;
+  if (PROJECT_ACTIONS[action]) {
+    const plan = PROJECT_ACTIONS[action];
+    if (project.moderationStatus === plan.status) {
+      throw conflict(`Project moderation status is already ${plan.status}`, "NO_CHANGE");
+    }
     updateData = {
-      metadata: { ...existingMeta, listingApprovalStatus: metadataAction },
+      moderationStatus: plan.status,
+      moderationReason: action === "RESTORE" ? null : reason,
+      moderatedAt: new Date(),
+      moderatedByAdminId: adminId,
+      ...(plan.openToCollaborators === false ? { openToCollaborators: false } : {}),
     };
+  } else if (action === "APPROVE" || action === "REJECT") {
+    const existingMeta = project.metadata && typeof project.metadata === "object" ? project.metadata : {};
+    updateData = { metadata: { ...existingMeta, listingApprovalStatus: action === "APPROVE" ? "APPROVED" : "REJECTED" } };
+  } else {
+    throw badRequest("Invalid moderation action for project posting", "INVALID_ACTION");
   }
 
   const result = await prisma.$transaction(async (tx) => {
@@ -824,65 +842,65 @@ const moderateProjectPosting = async (adminId, projectId, payload, ipAddress = n
         isDeleted: true,
         openToCollaborators: true,
         ownerId: true,
+        moderationStatus: true,
+        moderationReason: true,
+        moderatedAt: true,
+        metadata: true,
       },
     });
 
-    await tx.adminAuditLog.create({
-      data: {
+    await logAdminAction(
+      {
         adminId,
         action: `MARKETPLACE_PROJECT_${action}`,
         targetUserId: project.ownerId,
+        targetType: ADMIN_AUDIT_TARGETS.PROJECT,
+        targetId: projectId,
+        reason,
         details: {
           targetProjectId: projectId,
           projectName: project.name,
           actionPerformed: action,
           reason,
+          notes: notes || null,
           previousState: {
-            isDeleted: project.isDeleted,
+            moderationStatus: project.moderationStatus,
             openToCollaborators: project.openToCollaborators,
           },
           newState: {
-            isDeleted: updatedProject.isDeleted,
+            moderationStatus: updatedProject.moderationStatus,
             openToCollaborators: updatedProject.openToCollaborators,
           },
         },
         ipAddress,
         userAgent,
       },
-    });
-
-    if (notifyOwner) {
-      const notifications = [
-        {
-          userId: project.ownerId,
-          title: `Project Posting ${action === "RESTORE" ? "Restored" : "Moderated"}`,
-          message: `Your project posting "${project.name}" has been ${
-            action === "RESTORE" ? "restored" : action.toLowerCase() + "d"
-          } by moderation. Reason: ${reason}`,
-          type: "SYSTEM",
-        },
-      ];
-
-      project.collaborators.forEach((collab) => {
-        if (collab.userId !== project.ownerId) {
-          notifications.push({
-            userId: collab.userId,
-            title: `Project Posting ${action === "RESTORE" ? "Restored" : "Moderated"}`,
-            message: `The project "${project.name}" has been ${
-              action === "RESTORE" ? "restored" : action.toLowerCase() + "d"
-            } by moderation.`,
-            type: "SYSTEM",
-          });
-        }
-      });
-
-      await tx.notification.createMany({
-        data: notifications,
-      });
-    }
+      tx
+    );
 
     return updatedProject;
   });
+
+  if (notifyOwner) {
+    const verb = PAST[action];
+    await notifyUser({
+      userId: project.ownerId,
+      title: `Project posting ${verb}`,
+      message: `Your project posting "${project.name}" was ${verb} by moderation.${reason ? ` Reason: ${reason}` : ""}`,
+      type: "CONTENT_MODERATED",
+      link: `/projects/${projectId}`,
+      email: !["RESTORE", "APPROVE"].includes(action),
+    });
+    const others = project.collaborators.map((c) => c.userId).filter((id) => id !== project.ownerId);
+    if (["RESTRICT", "HIDE", "REMOVE", "RESTORE"].includes(action) && others.length) {
+      await notifyUsers(others, {
+        title: `Project posting ${verb}`,
+        message: `The project "${project.name}" was ${verb} by moderation.`,
+        type: "CONTENT_MODERATED",
+        link: `/projects/${projectId}`,
+      });
+    }
+  }
 
   await publishEvent(EVENT_TYPES.PROJECT_UPDATED, {
     projectId,
@@ -897,7 +915,7 @@ const moderateProjectPosting = async (adminId, projectId, payload, ipAddress = n
  * View marketplace audit history
  */
 const getMarketplaceAuditHistory = async (query = {}) => {
-  const { page = 1, limit = 10, search, targetType = "all" } = query;
+  const { page = 1, limit = 10, search, targetType = "all", targetUserId, targetProjectId, action } = query;
   const pageNum = parseInt(page) || 1;
   const limitNum = parseInt(limit) || 10;
   const skip = (pageNum - 1) * limitNum;
@@ -907,9 +925,16 @@ const getMarketplaceAuditHistory = async (query = {}) => {
   };
 
   if (targetType === "profile") {
-    where.action = { in: ["MARKETPLACE_PROFILE_RESTRICT", "MARKETPLACE_PROFILE_REMOVE", "MARKETPLACE_PROFILE_SUSPEND", "MARKETPLACE_PROFILE_RESTORE"] };
+    where.action = { startsWith: "MARKETPLACE_PROFILE_" };
   } else if (targetType === "project") {
-    where.action = { in: ["MARKETPLACE_PROJECT_RESTRICT", "MARKETPLACE_PROJECT_REMOVE", "MARKETPLACE_PROJECT_RESTORE"] };
+    where.action = { startsWith: "MARKETPLACE_PROJECT_" };
+  }
+  if (action) where.action = String(action).toUpperCase();
+  if (targetUserId) where.targetUserId = targetUserId;
+  if (targetProjectId) {
+    where.AND = [
+      { OR: [{ targetType: ADMIN_AUDIT_TARGETS.PROJECT, targetId: targetProjectId }, { details: { path: ["targetProjectId"], equals: targetProjectId } }] },
+    ];
   }
 
   if (search) {
@@ -948,7 +973,12 @@ const getMarketplaceAuditHistory = async (query = {}) => {
   ]);
 
   return {
-    auditLogs,
+    auditLogs: auditLogs.map((log) => ({
+      ...log,
+      reason: log.reason ?? log.details?.reason ?? null,
+      notes: log.details?.notes ?? null,
+      targetProjectId: log.targetType === ADMIN_AUDIT_TARGETS.PROJECT ? log.targetId : log.details?.targetProjectId ?? null,
+    })),
     total,
     page: pageNum,
     limit: limitNum,

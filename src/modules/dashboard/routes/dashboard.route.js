@@ -10,6 +10,8 @@ const {
   getAdminPendingStats,
   getRecentActivities,
   getPendingActions,
+  getAdminFinanceStats,
+  adminSearchHandler,
 } = require("../controllers/dashboard.controller");
 const { authMiddleware } = require("../../../middleware/auth.middleware");
 const { adminMiddleware } = require("../../../middleware/admin.middleware");
@@ -182,7 +184,7 @@ router.get("/admin", adminMiddleware(), getAdminDashboardData);
  *     security:
  *       - bearerAuth: []
  */
-router.get("/admin/activities", adminMiddleware(["SUPER_ADMIN"]), getRecentActivities);
+router.get("/admin/activities", adminMiddleware(), getRecentActivities);
 
 /**
  * @swagger
@@ -195,5 +197,31 @@ router.get("/admin/activities", adminMiddleware(["SUPER_ADMIN"]), getRecentActiv
  *       - bearerAuth: []
  */
 router.get("/admin/pending-actions", adminMiddleware(), getPendingActions);
+
+/**
+ * @swagger
+ * /api/v1/dashboard/admin/stats/finance:
+ *   get:
+ *     summary: Payment stats widget (payments.view or finance.view; empty object otherwise)
+ *     description: Same numbers and definitions as GET /admin/payments/stats.
+ *     tags: [Dashboard]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: query, name: dateFrom, schema: { type: string, format: date } }
+ *       - { in: query, name: dateTo, schema: { type: string, format: date } }
+ *     responses: { 200: { description: OK } }
+ * /api/v1/dashboard/admin/search:
+ *   get:
+ *     summary: Admin global search, grouped by area, limited to areas the admin can view
+ *     tags: [Dashboard]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: query, name: q, required: true, schema: { type: string, minLength: 2 } }
+ *       - { in: query, name: limit, schema: { type: integer, default: 5, maximum: 20 } }
+ *     responses:
+ *       200: { description: "{ query, results: { users?, projects?, supportTickets?, disputes?, reports?, transactions? } } each { items, hasMore }" }
+ */
+router.get("/admin/stats/finance", adminMiddleware(), getAdminFinanceStats);
+router.get("/admin/search", adminMiddleware(), adminSearchHandler);
 
 module.exports = router;

@@ -58,7 +58,7 @@ const submitMilestone = async (projectId, milestoneId, userId, evidence) => {
   }
 
   // Prevent duplicate submissions
-  if (["SUBMITTED", "AWAITING_REVIEW", "APPROVED", "PAYMENT_RELEASED"].includes(milestone.status)) {
+  if (["SUBMITTED", "AWAITING_REVIEW", "APPROVED", "PAYMENT_RELEASED", "REFUNDED", "DISPUTED"].includes(milestone.status)) {
     throw new Error(`This milestone has already been submitted. Current status: ${milestone.status}.`);
   }
 
@@ -271,13 +271,48 @@ const disputeMilestone = async (projectId, milestoneId, userId, reason) => {
     throw new Error(`Cannot dispute this milestone. Current status: ${milestone.status}.`);
   }
 
-  // Update milestone to disputed
-  const updatedMilestone = await prisma.escrowMilestone.update({
-    where: { id: milestoneId },
-    data: {
-      status: "DISPUTED",
-      disputeReason: reason,
-    },
+  // The other side of the dispute: a collaborator disputes against the owner;
+  // the owner disputes against the milestone's collaborator (the first one when
+  // there are several — every collaborator is reachable through the milestone).
+  const collaboratorIds = milestone.collaborators.map((mc) => mc.userId);
+  const reportedUserId = isOwner
+    ? collaboratorIds.find((id) => id !== userId) || null
+    : project.ownerId;
+
+  // Mark the milestone disputed and open an admin Dispute (category
+  // ESCROW_MILESTONE) linked to it, in one transaction, so every milestone
+  // dispute shows up on the admin Disputes page.
+  const { updatedMilestone, dispute } = await prisma.$transaction(async (tx) => {
+    const updated = await tx.escrowMilestone.update({
+      where: { id: milestoneId },
+      data: {
+        status: "DISPUTED",
+        disputeReason: reason,
+      },
+    });
+    const created = await tx.dispute.create({
+      data: {
+        reporterId: userId,
+        reportedUserId,
+        projectId,
+        milestoneId,
+        category: "ESCROW_MILESTONE",
+        reason: `Milestone dispute: ${milestone.title}`,
+        description: reason,
+        amount: Number(milestone.amount) * Math.max(collaboratorIds.length, 1),
+        status: "OPEN",
+      },
+    });
+    await tx.disputeAuditLog.create({
+      data: {
+        disputeId: created.id,
+        userId,
+        action: "DISPUTE_OPENED",
+        newStatus: "OPEN",
+        details: { source: "MILESTONE", milestoneId, escrowId: milestone.escrowId },
+      },
+    });
+    return { updatedMilestone: updated, dispute: created };
   });
 
   // Log activity
@@ -287,7 +322,7 @@ const disputeMilestone = async (projectId, milestoneId, userId, reason) => {
       userId,
       action: "MILESTONE_DISPUTED",
       details: `Dispute raised on milestone "${milestone.title}": ${reason}`,
-      metadata: { milestoneId, reason, disputedBy: userId },
+      metadata: { milestoneId, reason, disputedBy: userId, disputeId: dispute.id },
     },
   });
 
@@ -319,98 +354,7 @@ const disputeMilestone = async (projectId, milestoneId, userId, reason) => {
     });
   }
 
-  return updatedMilestone;
-};
-
-/**
- * Admin resolves a dispute on a milestone.
- * If approved, triggers payment release to all collaborators.
- * If rejected, sets milestone back to PENDING.
- *
- * @param {string} milestoneId - The milestone ID
- * @param {string} adminId - The admin's user ID
- * @param {object} data - { resolution: "APPROVE_RELEASE" | "REJECT", adminComment }
- * @returns {object} Updated milestone
- */
-const resolveDispute = async (milestoneId, adminId, data) => {
-  const { resolution, adminComment } = data;
-
-  const milestone = await prisma.escrowMilestone.findUnique({
-    where: { id: milestoneId },
-    include: {
-      escrow: {
-        include: { project: true },
-      },
-      collaborators: {
-        include: {
-          user: {
-            select: { id: true, email: true, firstName: true, lastName: true, displayName: true },
-          },
-        },
-      },
-    },
-  });
-
-  if (!milestone) {
-    throw new Error("Milestone not found.");
-  }
-
-  if (milestone.status !== "DISPUTED") {
-    throw new Error(`Only disputed milestones can be resolved. Current status: ${milestone.status}.`);
-  }
-
-  let result;
-
-  if (resolution === "APPROVE_RELEASE") {
-    // Release the payment to all collaborators
-    result = await escrowReleaseService.releaseMilestonePayment(
-      milestone,
-      milestone.escrow.project.name,
-      false
-    );
-
-    // Update dispute resolution
-    await prisma.escrowMilestone.update({
-      where: { id: milestoneId },
-      data: {
-        disputeResolution: `Admin approved release. ${adminComment}`,
-      },
-    });
-  } else {
-    // Reject — set milestone back to PENDING for re-submission
-    result = await prisma.escrowMilestone.update({
-      where: { id: milestoneId },
-      data: {
-        status: "PENDING",
-        disputeResolution: `Admin rejected release. ${adminComment}`,
-        submittedAt: null,
-        reviewDeadline: null,
-        evidence: {},
-      },
-    });
-  }
-
-  // Log activity
-  await prisma.escrowActivity.create({
-    data: {
-      escrowId: milestone.escrowId,
-      userId: adminId,
-      action: `DISPUTE_RESOLVED_${resolution}`,
-      details: `Admin resolved dispute on "${milestone.title}": ${resolution}. ${adminComment}`,
-      metadata: { milestoneId, resolution, adminComment, adminId },
-    },
-  });
-
-  // Project activity log
-  await prisma.activityLog.create({
-    data: {
-      projectId: milestone.escrow.projectId,
-      action: "DISPUTE_RESOLVED",
-      details: `Dispute on "${milestone.title}" resolved by admin: ${resolution}.`,
-    },
-  });
-
-  return result;
+  return { ...updatedMilestone, disputeId: dispute.id };
 };
 
 /**
@@ -641,7 +585,6 @@ module.exports = {
   submitMilestone,
   approveMilestone,
   disputeMilestone,
-  resolveDispute,
   processAutoReleases,
   getMilestoneDetails,
 };

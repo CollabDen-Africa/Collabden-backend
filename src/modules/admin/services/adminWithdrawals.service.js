@@ -1,4 +1,5 @@
 const prisma = require("../../../config/prismaClient");
+const { notFound } = require("../../../helpers/appError");
 
 /**
  * Retrieve withdrawal requests and processing status
@@ -51,15 +52,7 @@ const getWithdrawals = async (filters = {}) => {
   const direction = sortOrder.toLowerCase() === "asc" ? "asc" : "desc";
   const orderBy = { [sortField]: direction };
 
-  const [
-    total,
-    withdrawals,
-    statsTotal,
-    statsPending,
-    statsProcessing,
-    statsCompleted,
-    statsFailed,
-  ] = await Promise.all([
+  const [total, withdrawals, statusGroups] = await Promise.all([
     prisma.paymentRecord.count({ where }),
     prisma.paymentRecord.findMany({
       where,
@@ -88,25 +81,42 @@ const getWithdrawals = async (filters = {}) => {
         },
       },
     }),
-    prisma.paymentRecord.count({ where: { type: "PAYOUT" } }),
-    prisma.paymentRecord.count({ where: { type: "PAYOUT", status: "PENDING" } }),
-    prisma.paymentRecord.count({ where: { type: "PAYOUT", status: "PROCESSING" } }),
-    prisma.paymentRecord.count({ where: { type: "PAYOUT", status: "COMPLETED" } }),
-    prisma.paymentRecord.count({ where: { type: "PAYOUT", status: "FAILED" } }),
+    prisma.paymentRecord.groupBy({
+      by: ["status"],
+      where: { type: "PAYOUT" },
+      _count: { _all: true },
+      _sum: { amount: true },
+    }),
   ]);
 
+  // PaymentRecord (type PAYOUT) is the source of truth for withdrawals: it
+  // carries the provider status. The WITHDRAWAL Transaction is the wallet ledger entry.
+  const byStatus = Object.fromEntries(
+    statusGroups.map((g) => [g.status, { count: g._count._all, amount: Number(g._sum.amount || 0) }])
+  );
+  const pick = (status) => byStatus[status] || { count: 0, amount: 0 };
+  const pendingStatuses = ["PENDING_APPROVAL", "PENDING", "PROCESSING"];
+
   return {
-    withdrawals,
+    withdrawals: withdrawals.map((w) => ({ ...w, needsApproval: w.status === "PENDING_APPROVAL" })),
     total,
     page: Number(page),
     limit: Number(limit),
     totalPages: Math.ceil(total / limit),
     stats: {
-      totalWithdrawals: statsTotal,
-      pending: statsPending,
-      processing: statsProcessing,
-      completed: statsCompleted,
-      failed: statsFailed,
+      totalWithdrawals: statusGroups.reduce((sum, g) => sum + g._count._all, 0),
+      totalAmount: statusGroups.reduce((sum, g) => sum + Number(g._sum.amount || 0), 0),
+      pendingApproval: pick("PENDING_APPROVAL").count,
+      pendingApprovalAmount: pick("PENDING_APPROVAL").amount,
+      pending: pick("PENDING").count,
+      processing: pick("PROCESSING").count,
+      completed: pick("COMPLETED").count,
+      completedAmount: pick("COMPLETED").amount,
+      failed: pick("FAILED").count,
+      declined: pick("DECLINED").count,
+      pendingCount: pendingStatuses.reduce((sum, st) => sum + pick(st).count, 0),
+      pendingAmount: pendingStatuses.reduce((sum, st) => sum + pick(st).amount, 0),
+      currency: "NGN",
     },
   };
 };
@@ -138,10 +148,14 @@ const getWithdrawalById = async (id) => {
   });
 
   if (!withdrawal) {
-    throw new Error("Withdrawal request not found");
+    throw notFound("Withdrawal request not found", "WITHDRAWAL_NOT_FOUND");
   }
 
-  return withdrawal;
+  const reviewedBy = withdrawal.reviewedByAdminId
+    ? await prisma.adminUser.findUnique({ where: { id: withdrawal.reviewedByAdminId }, select: { id: true, email: true, role: true } })
+    : null;
+
+  return { ...withdrawal, needsApproval: withdrawal.status === "PENDING_APPROVAL", reviewedBy };
 };
 
 /**
@@ -200,14 +214,7 @@ const getSubscriptionPayments = async (filters = {}) => {
   const direction = sortOrder.toLowerCase() === "asc" ? "asc" : "desc";
   const orderBy = { [sortField]: direction };
 
-  const [
-    total,
-    invoices,
-    statsTotal,
-    statsPaid,
-    statsPending,
-    statsFailed,
-  ] = await Promise.all([
+  const [total, invoices, invoiceGroups, activeSubscriptions, plans] = await Promise.all([
     prisma.invoice.count({ where }),
     prisma.invoice.findMany({
       where,
@@ -236,11 +243,33 @@ const getSubscriptionPayments = async (filters = {}) => {
         },
       },
     }),
-    prisma.invoice.count(),
-    prisma.invoice.count({ where: { status: "PAID" } }),
-    prisma.invoice.count({ where: { status: "PENDING" } }),
-    prisma.invoice.count({ where: { status: "FAILED" } }),
+    prisma.invoice.groupBy({ by: ["status"], _count: { _all: true }, _sum: { amount: true } }),
+    prisma.subscription.groupBy({
+      by: ["tier", "billingCycle"],
+      where: { status: "ACTIVE" },
+      _count: { _all: true },
+    }),
+    prisma.subscriptionPlan.findMany({ select: { tier: true, priceMonthly: true, priceAnnual: true } }),
   ]);
+
+  const byStatus = Object.fromEntries(
+    invoiceGroups.map((g) => [g.status, { count: g._count._all, amount: Number(g._sum.amount || 0) }])
+  );
+  const pick = (status) => byStatus[status] || { count: 0, amount: 0 };
+
+  // Monthly recurring revenue: each ACTIVE subscription's plan price per month
+  // (annual plans count as priceAnnual / 12). Free plans add nothing.
+  const priceByTier = Object.fromEntries(plans.map((p) => [p.tier, p]));
+  let monthlyRecurringRevenue = 0;
+  let activeCount = 0;
+  let paidActiveCount = 0;
+  for (const g of activeSubscriptions) {
+    const plan = priceByTier[g.tier];
+    const monthly = plan ? (g.billingCycle === "ANNUAL" ? plan.priceAnnual / 12 : plan.priceMonthly) : 0;
+    activeCount += g._count._all;
+    if (monthly > 0) paidActiveCount += g._count._all;
+    monthlyRecurringRevenue += monthly * g._count._all;
+  }
 
   return {
     invoices,
@@ -249,10 +278,17 @@ const getSubscriptionPayments = async (filters = {}) => {
     limit: Number(limit),
     totalPages: Math.ceil(total / limit),
     stats: {
-      totalInvoices: statsTotal,
-      paid: statsPaid,
-      pending: statsPending,
-      failed: statsFailed,
+      totalInvoices: invoiceGroups.reduce((sum, g) => sum + g._count._all, 0),
+      paid: pick("PAID").count,
+      paidAmount: pick("PAID").amount,
+      pending: pick("PENDING").count,
+      pendingAmount: pick("PENDING").amount,
+      failed: pick("FAILED").count,
+      failedAmount: pick("FAILED").amount,
+      activeSubscriptions: activeCount,
+      paidActiveSubscriptions: paidActiveCount,
+      monthlyRecurringRevenue: Math.round(monthlyRecurringRevenue * 100) / 100,
+      currency: "NGN",
     },
   };
 };
@@ -290,7 +326,7 @@ const getSubscriptionPaymentById = async (id) => {
   });
 
   if (!invoice) {
-    throw new Error("Subscription payment record not found");
+    throw notFound("Subscription payment record not found", "INVOICE_NOT_FOUND");
   }
 
   return invoice;

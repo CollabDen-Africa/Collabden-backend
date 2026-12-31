@@ -1,5 +1,9 @@
 const prisma = require("../../../config/prismaClient");
 const bcrypt = require("bcryptjs");
+const { publishEvent } = require("../../../events/publisher");
+const EVENT_TYPES = require("../../../events/eventTypes");
+const { badRequest, notFound, conflict } = require("../../../helpers/appError");
+const { ADMIN_AUDIT_ACTIONS, ADMIN_AUDIT_TARGETS, logAdminAction } = require("../../../helpers/adminAudit");
 
 const createAdmin = async ({ email, password, role }, auditContext = {}) => {
   const existingAdmin = await prisma.adminUser.findUnique({
@@ -398,29 +402,48 @@ const getUserReports = async (id, query = {}) => {
   };
 };
 
+/**
+ * Admin actions taken on a user (AdminAuditLog rows targeting them), newest first.
+ * Includes rows written before targetUserId was stored, which only had it in details.
+ */
 const getUserAuditHistory = async (id, query = {}) => {
-  const { page = 1, limit = 10 } = query;
+  const page = Math.max(1, Number(query.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(query.limit) || 10));
   const skip = (page - 1) * limit;
 
   const where = {
-    userId: id
+    OR: [
+      { targetUserId: id },
+      { details: { path: ["targetUserId"], equals: id } },
+    ],
   };
 
   const [total, audits] = await Promise.all([
-    prisma.auditLog.count({ where }),
-    prisma.auditLog.findMany({
+    prisma.adminAuditLog.count({ where }),
+    prisma.adminAuditLog.findMany({
       where,
-      skip: Number(skip),
-      take: Number(limit),
+      skip,
+      take: limit,
       orderBy: { createdAt: "desc" },
-    })
+      include: { admin: { select: { id: true, email: true, role: true } } },
+    }),
   ]);
 
   return {
-    audits,
+    audits: audits.map((a) => ({
+      id: a.id,
+      action: a.action,
+      reason: a.reason ?? a.details?.reason ?? null,
+      details: a.details,
+      adminId: a.adminId,
+      adminName: a.admin?.email ?? null,
+      adminRole: a.admin?.role ?? null,
+      ipAddress: a.ipAddress,
+      createdAt: a.createdAt,
+    })),
     total,
-    page: Number(page),
-    limit: Number(limit),
+    page,
+    limit,
     totalPages: Math.ceil(total / limit),
   };
 };
@@ -480,53 +503,96 @@ const addAdminNote = async (adminId, targetUserId, content) => {
   });
 };
 
-const moderateUser = async (userId, adminId, action, reason, notes, ipAddress, userAgent) => {
-  let newStatus;
-  switch (action.toLowerCase()) {
-    case 'suspend':
-      newStatus = 'SUSPENDED';
-      break;
-    case 'ban':
-      newStatus = 'BANNED';
-      break;
-    case 'reactivate':
-      newStatus = 'ACTIVE';
-      break;
-    default:
-      throw new Error(`Invalid action: ${action}`);
+/**
+ * Account moderation: which statuses each action moves to, and from which
+ * statuses it may be applied. REACTIVATE never touches DELETED or
+ * self-DEACTIVATED accounts.
+ */
+const MODERATION_ACTIONS = {
+  SUSPEND: { newStatus: "SUSPENDED", from: ["ACTIVE", "RESTRICTED"], audit: ADMIN_AUDIT_ACTIONS.USER_SUSPENDED, revokeSessions: true },
+  BAN: { newStatus: "BANNED", from: ["ACTIVE", "RESTRICTED", "SUSPENDED"], audit: ADMIN_AUDIT_ACTIONS.USER_BANNED, revokeSessions: true },
+  RESTRICT: { newStatus: "RESTRICTED", from: ["ACTIVE"], audit: ADMIN_AUDIT_ACTIONS.USER_RESTRICTED, revokeSessions: true },
+  REACTIVATE: { newStatus: "ACTIVE", from: ["SUSPENDED", "RESTRICTED", "BANNED"], audit: ADMIN_AUDIT_ACTIONS.USER_REACTIVATED, revokeSessions: false },
+};
+
+/**
+ * Change a user's account status inside a transaction. Validates the
+ * transition, revokes sessions on suspend/ban/restrict, and writes the audit
+ * row (with targetUserId and reason) and optional admin note.
+ * Returns { user, previousStatus, newStatus }. Notify after the commit.
+ */
+const applyUserModeration = async (tx, { userId, adminId, action, reason, notes, ipAddress, userAgent, details = {} }) => {
+  const key = String(action || "").toUpperCase();
+  const rule = MODERATION_ACTIONS[key];
+  if (!rule) {
+    throw badRequest(`Action must be one of ${Object.keys(MODERATION_ACTIONS).join(", ")}`, "INVALID_ACTION");
+  }
+  if (!reason || !String(reason).trim()) {
+    throw badRequest("A reason is required", "REASON_REQUIRED");
   }
 
-  return await prisma.$transaction(async (tx) => {
-    // 1. Update user status
-    const updatedUser = await tx.userProfile.update({
-      where: { id: userId },
-      data: { accountStatus: newStatus }
-    });
-
-    // 2. Create audit log
-    await tx.adminAuditLog.create({
-      data: {
-        adminId,
-        action: `User Moderation: ${action}`,
-        details: { reason, newStatus, targetUserId: userId },
-        ipAddress,
-        userAgent
-      }
-    });
-
-    // 3. Create admin note if provided
-    if (notes) {
-      await tx.adminNote.create({
-        data: {
-          adminId,
-          targetUserId: userId,
-          content: notes
-        }
-      });
-    }
-
-    return updatedUser;
+  const user = await tx.userProfile.findUnique({
+    where: { id: userId },
+    select: { id: true, accountStatus: true },
   });
+  if (!user) throw notFound("User not found", "USER_NOT_FOUND");
+
+  if (user.accountStatus === rule.newStatus) {
+    throw conflict(`The account is already ${rule.newStatus}`, "NO_CHANGE");
+  }
+  if (!rule.from.includes(user.accountStatus)) {
+    throw conflict(
+      `Cannot ${key.toLowerCase()} an account that is ${user.accountStatus}`,
+      "INVALID_TRANSITION"
+    );
+  }
+
+  const data = { accountStatus: rule.newStatus };
+  if (rule.revokeSessions) data.tokenVersion = { increment: 1 };
+
+  const updatedUser = await tx.userProfile.update({
+    where: { id: userId },
+    data,
+    select: { id: true, email: true, displayName: true, accountStatus: true, updatedAt: true },
+  });
+
+  await logAdminAction(
+    {
+      adminId,
+      action: rule.audit,
+      targetUserId: userId,
+      targetType: ADMIN_AUDIT_TARGETS.USER,
+      targetId: userId,
+      reason: String(reason).trim(),
+      details: { previousStatus: user.accountStatus, newStatus: rule.newStatus, notes: notes || null, ...details },
+      ipAddress,
+      userAgent,
+    },
+    tx
+  );
+
+  if (notes) {
+    await tx.adminNote.create({ data: { adminId, targetUserId: userId, content: notes } });
+  }
+
+  return { user: updatedUser, previousStatus: user.accountStatus, newStatus: rule.newStatus };
+};
+
+/** Tell the user about a moderation change (after the commit). Never throws. */
+const publishUserModerated = async (userId, action, reason) => {
+  try {
+    await publishEvent(EVENT_TYPES.USER_MODERATED, { userId, action, reason });
+  } catch (error) {
+    console.error("Failed to publish USER_MODERATED:", error.message);
+  }
+};
+
+const moderateUser = async (userId, adminId, action, reason, notes, ipAddress, userAgent) => {
+  const result = await prisma.$transaction((tx) =>
+    applyUserModeration(tx, { userId, adminId, action, reason, notes, ipAddress, userAgent })
+  );
+  await publishUserModerated(userId, result.newStatus, reason);
+  return { ...result.user, previousStatus: result.previousStatus };
 };
 
 module.exports = {
@@ -542,5 +608,8 @@ module.exports = {
   getUserAuditHistory,
   getUserNotes,
   addAdminNote,
-  moderateUser
+  moderateUser,
+  applyUserModeration,
+  publishUserModerated,
+  MODERATION_ACTIONS,
 };
