@@ -14,6 +14,9 @@ const {
   assignTicketController,
   updateTicketStatusController,
   updateTicketCategoryController,
+  updateTicketPriorityController,
+  getSupportAssigneesController,
+  getSupportAuditActionsController,
 } = require("../controllers/adminSupportTickets.controller");
 const { adminMiddleware } = require("../../../middleware/admin.middleware");
 const { checkPermission } = require("../../../middleware/checkPermission.middleware");
@@ -27,6 +30,7 @@ const {
   assignTicketSchema,
   updateStatusSchema,
   updateCategorySchema,
+  updatePrioritySchema,
 } = require("../../../schemas/adminSupportTickets.schema");
 const { ADMIN_PERMISSIONS } = require("../../../config/constants");
 
@@ -74,6 +78,26 @@ router.get("/", checkPermission(ADMIN_PERMISSIONS.SUPPORT_TICKETS_VIEW), getSupp
  *       401: { description: Unauthorized }
  *       403: { description: Forbidden }
  */
+/**
+ * @swagger
+ * /api/v1/admin/support-tickets/assignees:
+ *   get:
+ *     summary: Active admins for the assignee filter and assign modal
+ *     tags: [Admin Support Tickets]
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: "Array of { id, email, role, canManageTickets }" }
+ * /api/v1/admin/support-tickets/audit-actions:
+ *   get:
+ *     summary: Exact values accepted by the audit-history `action` filter
+ *     tags: [Admin Support Tickets]
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: "Array of action strings" }
+ */
+router.get("/assignees", checkPermission(ADMIN_PERMISSIONS.SUPPORT_TICKETS_VIEW), getSupportAssigneesController);
+router.get("/audit-actions", checkPermission(ADMIN_PERMISSIONS.SUPPORT_TICKETS_VIEW), getSupportAuditActionsController);
+
 router.get("/summary", checkPermission(ADMIN_PERMISSIONS.SUPPORT_TICKETS_VIEW), getSupportTicketsSummaryController);
 
 /**
@@ -589,6 +613,36 @@ router.patch(
   checkPermission(ADMIN_PERMISSIONS.SUPPORT_TICKETS_MANAGE),
   validateRequest(updateCategorySchema),
   updateTicketCategoryController
+);
+
+/**
+ * @swagger
+ * /api/v1/admin/support-tickets/{id}/priority:
+ *   patch:
+ *     summary: Change a ticket's priority
+ *     tags: [Admin Support Tickets]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [priority]
+ *             properties:
+ *               priority: { type: string, enum: [LOW, MEDIUM, HIGH, URGENT] }
+ *     responses:
+ *       200: { description: Priority updated }
+ *       404: { description: "TICKET_NOT_FOUND" }
+ *       409: { description: "NO_CHANGE" }
+ */
+router.patch(
+  "/:id/priority",
+  checkPermission(ADMIN_PERMISSIONS.SUPPORT_TICKETS_MANAGE),
+  validateRequest(updatePrioritySchema),
+  updateTicketPriorityController
 );
 
 module.exports = router;

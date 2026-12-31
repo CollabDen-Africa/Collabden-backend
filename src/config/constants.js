@@ -78,6 +78,7 @@ const SUPPORT_AUDIT_ACTIONS = {
   INTERNAL_NOTE_ADDED: "INTERNAL_NOTE_ADDED",
   RESOLUTION_SET: "RESOLUTION_SET",
   CATEGORY_CHANGED: "CATEGORY_CHANGED",
+  PRIORITY_CHANGED: "PRIORITY_CHANGED",
 };
 
 const ADMIN_PERMISSIONS = {
@@ -126,6 +127,8 @@ const ADMIN_PERMISSIONS = {
   // Payments & Escrow
   PAYMENTS_VIEW: "payments.view",
   PAYMENTS_MANAGE: "payments.manage",
+  // Moves money out of the platform's hands: manual payouts, withdrawal approvals, refunds.
+  PAYMENTS_PAYOUT: "payments.payout",
 
   // Escrow
   ESCROW_VIEW: "escrow.view",
@@ -133,6 +136,12 @@ const ADMIN_PERMISSIONS = {
   // Disputes
   DISPUTES_VIEW: "disputes.view",
   DISPUTES_MANAGE: "disputes.manage",
+  // Recording a decision can move escrow money, so it is separate from disputes.manage.
+  DISPUTES_DECIDE: "disputes.decide",
+
+  // Moderation (reports across all users)
+  MODERATION_VIEW: "moderation.view",
+  MODERATION_MANAGE: "moderation.manage",
 
   // Support Tickets
   SUPPORT_TICKETS_VIEW: "support_tickets.view",
@@ -190,6 +199,9 @@ const SETTINGS_CATEGORY_MAP = {
   supportEmail: "Platform Branding",
   primaryColor: "Platform Branding",
   logoUrl: "Platform Branding",
+  tagline: "Platform Branding",
+  platformWebsite: "Platform Branding",
+  dateFormat: "Platform Preferences",
   defaultLanguage: "Platform Preferences",
   defaultCurrency: "Platform Preferences",
   timezone: "Platform Preferences",
@@ -238,6 +250,21 @@ const SETTINGS_CATEGORY_MAP = {
   searchResultsPerPage: "Search and Discovery",
   enableLocationBasedSearch: "Search and Discovery",
   enableSkillBasedSearch: "Search and Discovery",
+
+  // Payment Settings
+  platformFeePercent: "Payment Fees",
+  escrowProcessingFeePercent: "Payment Fees",
+  disputeFeeAmount: "Payment Fees",
+  minWithdrawalAmount: "Withdrawal Rules",
+  maxWithdrawalAmount: "Withdrawal Rules",
+  dailyWithdrawalLimit: "Withdrawal Rules",
+  withdrawalApprovalThreshold: "Withdrawal Rules",
+  withdrawalProcessingTime: "Withdrawal Rules",
+  newSellerPayoutHoldDays: "Withdrawal Rules",
+  cardPaymentsEnabled: "Payment Methods",
+  bankTransferPaymentsEnabled: "Payment Methods",
+  ussdPaymentsEnabled: "Payment Methods",
+  walletPaymentsEnabled: "Payment Methods",
 };
 
 module.exports = {

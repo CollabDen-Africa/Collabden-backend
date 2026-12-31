@@ -6,6 +6,8 @@ enum TransactionType {
   ESCROW_CREDIT
   ESCROW_DEBIT
   SUBSCRIPTION_PAYMENT
+  ESCROW_REFUND // escrow money returned to the payer's wallet (dispute decision or admin refund)
+  ADMIN_CREDIT // manual payout: an admin credited a user's wallet
 }
 
 enum TransactionStatus {
@@ -59,7 +61,20 @@ model Transaction {
   reference     String            @unique
   description   String?
   metadata      Json?             @default("{}")
+  currency      String            @default("NGN")
+  // What the money movement belongs to (escrow funding, releases, refunds).
+  projectId     String?
+  escrowId      String?
+  milestoneId   String?
+  disputeId     String?
+  // Admin flag for review (P3). Flagging never moves money.
+  flaggedAt        DateTime?
+  flaggedReason    String?
+  flaggedByAdminId String?
   user          UserProfile       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project       Project?          @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  escrow        Escrow?           @relation(fields: [escrowId], references: [id], onDelete: SetNull)
+  milestone     EscrowMilestone?  @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
 
@@ -67,6 +82,11 @@ model Transaction {
   @@index([reference])
   @@index([type])
   @@index([status])
+  @@index([projectId])
+  @@index([escrowId])
+  @@index([milestoneId])
+  @@index([disputeId])
+  @@index([createdAt])
 }
 
 // ─── BankAccount ────────────────────────────────────────────────────────────
@@ -105,10 +125,16 @@ model PaymentRecord {
   status          String      @default("PENDING")
   type            String // "FUNDING" or "PAYOUT"
   flutterwaveData Json?       @default("{}")
+  // Admin review of a held withdrawal (PAYOUT rows with status PENDING_APPROVAL).
+  reviewedByAdminId String?
+  reviewedAt        DateTime?
+  reviewDecision    String? // APPROVED | DECLINED
+  reviewReason      String?
   user            UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @updatedAt
 
   @@index([userId])
   @@index([txRef])
+  @@index([type, status])
 }

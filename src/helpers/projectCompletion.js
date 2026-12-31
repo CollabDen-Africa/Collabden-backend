@@ -19,7 +19,8 @@ const getEscrowCompletionBlocker = (escrow) => {
     return "An escrow milestone on this project is disputed. Resolve the dispute before marking the project as completed.";
   }
 
-  const unpaid = milestones.filter((m) => m.status !== "PAYMENT_RELEASED").length;
+  // REFUNDED: a dispute decision returned the milestone money to the payer, so it is settled.
+  const unpaid = milestones.filter((m) => !["PAYMENT_RELEASED", "REFUNDED"].includes(m.status)).length;
   if (unpaid > 0) {
     return `${unpaid} escrow milestone${unpaid === 1 ? " has" : "s have"} not been paid out yet. Release every milestone before marking the project as completed.`;
   }

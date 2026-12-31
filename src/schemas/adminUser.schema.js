@@ -34,10 +34,14 @@ const bootstrapAdminSchema = z.object({
 });
 
 const userModerationSchema = z.object({
-  action: z.enum(['SUSPEND', 'RESTRICT', 'REACTIVATE', 'BAN'], {
-    errorMap: () => ({ message: "Action must be SUSPEND, RESTRICT, REACTIVATE, or BAN" }),
-  }),
-  reason: z.string().min(1, "Reason is required"),
+  action: z.preprocess(
+    (v) => (typeof v === "string" ? v.toUpperCase() : v),
+    z.enum(['SUSPEND', 'RESTRICT', 'REACTIVATE', 'BAN'], {
+      error: "Action must be SUSPEND, RESTRICT, REACTIVATE, or BAN",
+    })
+  ),
+  reason: z.string({ error: "Reason is required" }).trim().min(1, "Reason is required").max(1000),
+  notes: z.string().trim().max(2000).optional(),
 });
 
 module.exports = {

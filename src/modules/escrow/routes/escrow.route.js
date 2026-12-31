@@ -3,7 +3,6 @@ const router = express.Router();
 const { authMiddleware } = require("../../../middleware/auth.middleware");
 const { requireProjectAccess } = require("../../../middleware/projectAccess");
 const { requireIdentityVerified } = require("../../../middleware/profileComplete.middleware");
-const { adminMiddleware } = require("../../../middleware/admin.middleware");
 const validateRequest = require("../../../middleware/validateRequest");
 const {
   configureEscrowSchema,
@@ -12,7 +11,6 @@ const {
   submitMilestoneSchema,
   updateMilestoneDueDateSchema,
   disputeMilestoneSchema,
-  resolveDisputeSchema,
 } = require("../../../schemas/escrow.schema");
 const {
   configureEscrow,
@@ -28,7 +26,6 @@ const {
   updateMilestoneDueDate,
   getMilestone,
   disputeMilestone,
-  resolveDispute,
   getProjectPaymentHistory,
   getPersonalEscrowPayments,
 } = require("../controllers/escrow.controller");
@@ -236,58 +233,6 @@ router.use(authMiddleware);
  *         description: Unauthorized
  */
 router.get("/escrow/my-payments", getPersonalEscrowPayments);
-
-// ─── Admin: Dispute Resolution ──────────────────────────────────────────────
-
-/**
- * @swagger
- * /api/v1/projects/escrow/disputes/{milestoneId}/resolve:
- *   patch:
- *     summary: Admin resolves an escrow milestone dispute
- *     description: Admin reviews a disputed milestone and either approves the payment release or rejects the submission. Uses project agreements, activity history, and submitted evidence for decision making.
- *     tags: [Escrow]
- *     security:
- *       - bearerAuth: []
- *     parameters:
- *       - in: path
- *         name: milestoneId
- *         required: true
- *         schema:
- *           type: string
- *         description: The disputed milestone ID
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required:
- *               - resolution
- *               - adminComment
- *             properties:
- *               resolution:
- *                 type: string
- *                 enum: [APPROVE_RELEASE, REJECT]
- *                 example: APPROVE_RELEASE
- *               adminComment:
- *                 type: string
- *                 example: Evidence reviewed. Deliverables meet the agreed milestone requirements.
- *     responses:
- *       200:
- *         description: Dispute resolved successfully
- *       400:
- *         description: Bad request
- *       401:
- *         description: Unauthorized
- *       403:
- *         description: Admin access required
- */
-router.patch(
-  "/escrow/disputes/:milestoneId/resolve",
-  adminMiddleware,
-  validateRequest(resolveDisputeSchema),
-  resolveDispute
-);
 
 // ─── Project-scoped Escrow Routes ───────────────────────────────────────────
 

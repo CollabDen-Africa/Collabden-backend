@@ -184,19 +184,6 @@ const disputeMilestone = async (req, res) => {
   }
 };
 
-const resolveDispute = async (req, res) => {
-  try {
-    const result = await milestoneService.resolveDispute(
-      req.params.milestoneId,
-      req.user.id,
-      req.body
-    );
-    res.status(200).json(result);
-  } catch (error) {
-    res.status(400).json({ error: error.message });
-  }
-};
-
 // ─── Payment History ────────────────────────────────────────────────────────
 
 const getProjectPaymentHistory = async (req, res) => {
@@ -242,7 +229,6 @@ module.exports = {
   updateMilestoneDueDate,
   getMilestone,
   disputeMilestone,
-  resolveDispute,
   getProjectPaymentHistory,
   getPersonalEscrowPayments,
 };

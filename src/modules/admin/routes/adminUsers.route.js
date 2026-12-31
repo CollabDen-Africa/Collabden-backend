@@ -17,7 +17,7 @@ const {
 const { adminMiddleware } = require("../../../middleware/admin.middleware");
 const { checkPermission } = require("../../../middleware/checkPermission.middleware");
 const { ADMIN_PERMISSIONS } = require("../../../config/constants");
-const { createAdminSchema } = require("../../../schemas/adminUser.schema");
+const { createAdminSchema, userModerationSchema } = require("../../../schemas/adminUser.schema");
 const validateRequest = require("../../../middleware/validateRequest");
 
 const router = Router();
@@ -132,6 +132,7 @@ router.post("/all-users/:id/notes",
  */
 router.post("/all-users/:id/moderate",
   checkPermission(ADMIN_PERMISSIONS.USERS_MODERATE),
+  validateRequest(userModerationSchema),
   moderateUserController
 );
 

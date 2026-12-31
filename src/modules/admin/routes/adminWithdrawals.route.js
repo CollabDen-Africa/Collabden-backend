@@ -4,10 +4,19 @@ const {
   getWithdrawalByIdController,
   getSubscriptionPaymentsController,
   getSubscriptionPaymentByIdController,
+  approveWithdrawalController,
+  declineWithdrawalController,
 } = require("../controllers/adminWithdrawals.controller");
 const { adminMiddleware } = require("../../../middleware/admin.middleware");
 const { checkPermission } = require("../../../middleware/checkPermission.middleware");
 const { ADMIN_PERMISSIONS } = require("../../../config/constants");
+const validateRequest = require("../../../middleware/validateRequest");
+const { z } = require("zod");
+
+const approveSchema = z.object({ reason: z.string().trim().max(1000).optional() });
+const declineSchema = z.object({
+  reason: z.string({ error: "A reason is required" }).trim().min(1, "A reason is required").max(1000),
+});
 
 const router = Router();
 
@@ -180,6 +189,59 @@ router.get(
   "/subscription-payments/:id",
   checkPermission(ADMIN_PERMISSIONS.PAYMENTS_VIEW),
   getSubscriptionPaymentByIdController
+);
+
+/**
+ * @swagger
+ * /api/v1/admin/finance/withdrawals/{id}/approve:
+ *   patch:
+ *     summary: Approve a held withdrawal (status PENDING_APPROVAL) and send it to Flutterwave
+ *     description: >
+ *       Withdrawals above PlatformPaymentSettings.withdrawalApprovalThreshold wait for approval; all others
+ *       are paid automatically. Requires payments.payout. 409 WITHDRAWAL_NOT_PENDING_APPROVAL,
+ *       WITHDRAWAL_ALREADY_REVIEWED, BANK_ACCOUNT_MISSING or PAYOUT_FAILED (funds returned).
+ *     tags: [Admin Management - Payments & Escrow]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema: { type: object, properties: { reason: { type: string } } }
+ *     responses:
+ *       200: { description: "{ message, withdrawal }" }
+ */
+router.patch(
+  "/withdrawals/:id/approve",
+  checkPermission(ADMIN_PERMISSIONS.PAYMENTS_PAYOUT),
+  validateRequest(approveSchema),
+  approveWithdrawalController
+);
+
+/**
+ * @swagger
+ * /api/v1/admin/finance/withdrawals/{id}/decline:
+ *   patch:
+ *     summary: Decline a held withdrawal; the funds go back to the user's wallet
+ *     tags: [Admin Management - Payments & Escrow]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema: { type: object, required: [reason], properties: { reason: { type: string } } }
+ *     responses:
+ *       200: { description: "{ message, withdrawal }" }
+ */
+router.patch(
+  "/withdrawals/:id/decline",
+  checkPermission(ADMIN_PERMISSIONS.PAYMENTS_PAYOUT),
+  validateRequest(declineSchema),
+  declineWithdrawalController
 );
 
 module.exports = router;

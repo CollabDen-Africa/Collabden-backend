@@ -1,4 +1,16 @@
 const prisma = require("../../../config/prismaClient");
+const { notFound } = require("../../../helpers/appError");
+const { getFundingDeadlineInfo, FUNDING_DEADLINE_STATES } = require("../../../helpers/fundingDeadline");
+const { DUE_SOON_DAYS } = require("../../../helpers/projectDeadline");
+const { DAY_MS } = require("../../../helpers/watTime");
+const { escrowTotals } = require("../../../helpers/paymentStats");
+
+const withHeld = (escrow) => ({
+  ...escrow,
+  refundedAmount: escrow.refundedAmount,
+  heldAmount: Number(escrow.fundedAmount) - Number(escrow.releasedAmount) - Number(escrow.refundedAmount || 0),
+  fundingDeadlineInfo: getFundingDeadlineInfo(escrow),
+});
 
 /**
  * Retrieve escrow records with pagination, search, filtering, and status summary
@@ -11,6 +23,8 @@ const getEscrows = async (filters = {}) => {
     status,
     dateStart,
     dateEnd,
+    deadlineState,
+    overdue,
     sortBy = "createdAt",
     sortOrder = "desc",
   } = filters;
@@ -46,25 +60,37 @@ const getEscrows = async (filters = {}) => {
   }
 
   // Sorting
-  const allowedSortFields = ["createdAt", "totalAmount", "fundedAmount", "releasedAmount", "status"];
+  // Funding deadline filter: ON_TRACK | DUE_SOON | OVERDUE | FUNDED | NONE (overdue=true is OVERDUE).
+  // Narrowed in the database, then checked exactly with the user-side rule.
+  let requestedState = null;
+  const stateFilter = overdue === "true" || overdue === true ? FUNDING_DEADLINE_STATES.OVERDUE : deadlineState;
+  if (stateFilter && stateFilter !== "All") {
+    const state = String(stateFilter).toUpperCase();
+    const now = new Date();
+    if (state === "FUNDED") where.status = { not: "PENDING_FUNDING" };
+    else if (state === "NONE") where.fundingDeadline = null;
+    else {
+      where.status = "PENDING_FUNDING";
+      if (state === "OVERDUE") where.fundingDeadline = { lt: new Date(now.getTime() + DAY_MS) };
+      else if (state === "DUE_SOON") where.fundingDeadline = { gte: new Date(now.getTime() - DAY_MS), lte: new Date(now.getTime() + (DUE_SOON_DAYS + 2) * DAY_MS) };
+      else where.fundingDeadline = { gte: new Date(now.getTime() + (DUE_SOON_DAYS - 1) * DAY_MS) };
+    }
+    requestedState = state;
+  }
+
+  const allowedSortFields = ["createdAt", "totalAmount", "fundedAmount", "releasedAmount", "status", "fundingDeadline"];
   const sortField = allowedSortFields.includes(sortBy) ? sortBy : "createdAt";
   const direction = sortOrder.toLowerCase() === "asc" ? "asc" : "desc";
   const orderBy = { [sortField]: direction };
 
-  const [
-    total,
-    escrows,
-    statsTotal,
-    statsPendingFunding,
-    statsFunded,
-    statsLocked,
-    statsCompleted,
-  ] = await Promise.all([
+  const exactState = requestedState && !["FUNDED", "NONE"].includes(requestedState) ? requestedState : null;
+
+  const [rawTotal, rawEscrows, statusGroups, amounts, overdueCandidates] = await Promise.all([
     prisma.escrow.count({ where }),
     prisma.escrow.findMany({
       where,
-      skip: Number(skip),
-      take: Number(limit),
+      // For deadline-state filters the DB query is a superset; filter exactly below.
+      ...(exactState ? {} : { skip: Number(skip), take: Number(limit) }),
       orderBy,
       include: {
         project: {
@@ -94,12 +120,24 @@ const getEscrows = async (filters = {}) => {
         },
       },
     }),
-    prisma.escrow.count(),
-    prisma.escrow.count({ where: { status: "PENDING_FUNDING" } }),
-    prisma.escrow.count({ where: { status: "FUNDED" } }),
-    prisma.escrow.count({ where: { status: "LOCKED" } }),
-    prisma.escrow.count({ where: { status: "COMPLETED" } }),
+    prisma.escrow.groupBy({ by: ["status"], _count: { _all: true } }),
+    prisma.escrow.aggregate({ _sum: { fundedAmount: true, releasedAmount: true, refundedAmount: true, totalAmount: true } }),
+    prisma.escrow.findMany({
+      where: { status: "PENDING_FUNDING", fundingDeadline: { not: null, lt: new Date(Date.now() + DAY_MS) } },
+      select: { status: true, fundingDeadline: true },
+    }),
   ]);
+
+  let escrows = rawEscrows.map(withHeld);
+  let total = rawTotal;
+  if (exactState) {
+    const matching = escrows.filter((e) => e.fundingDeadlineInfo.state === exactState);
+    total = matching.length;
+    escrows = matching.slice(Number(skip), Number(skip) + Number(limit));
+  }
+
+  const byStatus = Object.fromEntries(statusGroups.map((g) => [g.status, g._count._all]));
+  const totals = escrowTotals(amounts);
 
   return {
     escrows,
@@ -108,11 +146,15 @@ const getEscrows = async (filters = {}) => {
     limit: Number(limit),
     totalPages: Math.ceil(total / limit),
     stats: {
-      totalEscrows: statsTotal,
-      pendingFunding: statsPendingFunding,
-      funded: statsFunded,
-      locked: statsLocked,
-      completed: statsCompleted,
+      totalEscrows: statusGroups.reduce((sum, g) => sum + g._count._all, 0),
+      pendingFunding: byStatus.PENDING_FUNDING || 0,
+      funded: byStatus.FUNDED || 0,
+      locked: byStatus.LOCKED || 0,
+      completed: byStatus.COMPLETED || 0,
+      overdueFunding: overdueCandidates.filter((e) => getFundingDeadlineInfo(e).state === "OVERDUE").length,
+      totalAmount: Number(amounts._sum.totalAmount || 0),
+      ...totals,
+      currency: "NGN",
     },
   };
 };
@@ -215,10 +257,17 @@ const getEscrowById = async (id) => {
   });
 
   if (!escrow) {
-    throw new Error("Escrow record not found");
+    throw notFound("Escrow record not found", "ESCROW_NOT_FOUND");
   }
 
-  return escrow;
+  return {
+    ...withHeld(escrow),
+    milestones: escrow.milestones.map((m) => ({
+      ...m,
+      collaboratorCount: m.collaborators.length,
+      totalAmount: Number(m.amount) * m.collaborators.length,
+    })),
+  };
 };
 
 module.exports = {

@@ -12,7 +12,8 @@ const VALID_CATEGORIES = [
   "DISPUTE",
   "OTHER",
 ];
-const VALID_SORT_FIELDS = ["createdAt", "updatedAt", "status", "category", "subject"];
+const VALID_SORT_FIELDS = ["createdAt", "updatedAt", "status", "category", "subject", "priority"];
+const VALID_PRIORITIES = ["LOW", "MEDIUM", "HIGH", "URGENT"];
 
 /**
  * Query schema for listing support tickets (FRA94, FRA95, FRA96).
@@ -123,7 +124,13 @@ const updateCategorySchema = z.object({
   ]),
 });
 
+const updatePrioritySchema = z.object({
+  priority: z.preprocess((v) => (typeof v === "string" ? v.toUpperCase() : v), z.enum(VALID_PRIORITIES)),
+});
+
 module.exports = {
+  updatePrioritySchema,
+  VALID_PRIORITIES,
   getSupportTicketsQuerySchema,
   sendMessageSchema,
   supportHistoryQuerySchema,
